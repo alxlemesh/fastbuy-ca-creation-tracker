@@ -13,7 +13,7 @@
       "outputCapture": "std",
       "skipFiles": ["<node_internals>/**"],
       "envFile": "${workspaceFolder}/.env",
-      "program": "${workspaceFolder}/app/main.js"
+      "program": "${workspaceFolder}/src/main.js"
     }
   ]
 }

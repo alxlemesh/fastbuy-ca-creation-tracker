@@ -1,36 +1,53 @@
 {
-  "name": "my-project",
+  "name": "fastbuy-ca-creation-tracker",
   "version": "1.0.0",
-  "description": "",
+  "description": "Telegram bot that tracks contract creations on BSC and compares their bytecode with earlier contracts",
   "license": "ISC",
   "author": "",
+  "private": true,
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
-      "version": ">=10",
+      "version": ">=11.11",
       "onFail": "error"
     }
   },
   "type": "module",
-  "main": "app/main.ts",
+  "main": "src/main.js",
+  "imports": {
+    "#src/*": "./src/*",
+    "#test/*": "./test/*"
+  },
   "scripts": {
-    "start": "node --env-file=.env app/main.ts",
+    "prepare": "lefthook install",
+    "start": "node --env-file=.env src/main.js",
+    "compare": "node --env-file=.env scripts/compare-contracts.js",
+    "scan": "node --env-file=.env scripts/scan-blocks.js",
+    "test": "node --test \"test/unit/**/*.test.js\"",
+    "check": "pnpm typecheck && prettier --check . && eslint .",
+    "fix": "prettier --write . && eslint . --fix",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
-    "prettier": "prettier --write .",
-    "format": "prettier --write . && eslint . --fix"
+    "lint:fix": "eslint . --fix"
   },
   "devDependencies": {
-    "@types/node": "^25.6.0",
-    "eslint": "^10.2.1",
-    "eslint-config-metarhia": "^9.1.9",
-    "eslint-plugin-simple-import-sort": "^13.0.0",
-    "prettier": "^3.8.3",
-    "typescript": "^6.0.3",
-    "typescript-eslint": "^8.59.1"
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.5",
+    "eslint": "^10.13.0",
+    "eslint-config-metarhia": "^9.2.1",
+    "eslint-plugin-perfectionist": "^5.13.0",
+    "lefthook": "^2.2.2",
+    "prettier": "^3.9.10",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.0.3",
+    "node-telegram-bot-api": "^1.2.0",
+    "pino": "^10.4.0",
+    "pino-pretty": "^13.2.0",
+    "viem": "^2.57.13"
   }
 }

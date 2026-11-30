@@ -1,20 +1,27 @@
 // https://github.com/metarhia/eslint-config-metarhia
 // Пример использования https://github.com/metarhia/metacom/blob/master/eslint.config.js
 import config from 'eslint-config-metarhia';
-import simpleImportSort from 'eslint-plugin-simple-import-sort';
-import tseslint from 'typescript-eslint';
+import perfectionist from 'eslint-plugin-perfectionist';
 
 export default [
   ...config,
-  ...tseslint.configs.recommended,
   {
     languageOptions: {
       sourceType: 'module',
     },
-    plugins: {
-      'simple-import-sort': simpleImportSort,
-    },
+  },
+  {
+    plugins: { perfectionist },
     rules: {
+      'perfectionist/sort-imports': [
+        'error',
+        {
+          groups: ['builtin', 'external', 'subpath', 'parent', 'sibling', 'index'],
+          newlinesBetween: 0,
+        },
+      ],
+      'perfectionist/sort-named-imports': 'error',
+      'no-unused-vars': 'error',
       'max-len': [
         'error',
         {
@@ -26,14 +33,18 @@ export default [
         },
       ],
       'prefer-template': 'error',
+      'lines-between-class-members': ['error', 'always', { exceptAfterSingleLine: true }],
       'space-in-parens': ['error', 'never'],
       'no-multi-spaces': 'error',
+      'padding-line-between-statements': [
+        'error',
+        { blankLine: 'always', prev: 'import', next: '*' },
+        { blankLine: 'any', prev: 'import', next: 'import' },
+      ],
+      // Скобки расставляет Prettier: лишние он убирает сам, а правило ловило бы только те, что он
+      // ставит намеренно, — вокруг await в выражениях, `??` в ветке тернарного оператора
       'no-extra-parens': 'off',
-      'no-unused-vars': 'off',
-      '@typescript-eslint/no-unused-vars': 'error',
-      '@typescript-eslint/no-explicit-any': 'off',
-      'simple-import-sort/imports': 'error',
-      'simple-import-sort/exports': 'error',
+      'consistent-return': ['error', { treatUndefinedAsUnspecified: false }],
     },
   },
   { ignores: ['.vscode/'] },

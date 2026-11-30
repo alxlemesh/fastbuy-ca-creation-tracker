@@ -1,0 +1,28 @@
+pre-commit:
+  parallel: true
+  jobs:
+    - name: format
+      group:
+        piped: true
+        jobs:
+          # По всему репо, не {staged_files}: длинный список staged-путей
+          # превышает лимит командной строки Windows; glob решает лишь,
+          # запускать ли джобу
+          - name: prettier
+            glob: '*.{js,ts,json,md,yml}'
+            run: pnpm exec prettier --write --cache .
+            stage_fixed: true
+          - name: eslint
+            glob: '*.js'
+            run: pnpm exec eslint --fix --cache --cache-location node_modules/.cache/eslint/ --cache-strategy content .
+            stage_fixed: true
+    - name: check
+      group:
+        parallel: true
+        jobs:
+          - name: typecheck
+            run: pnpm typecheck
+          - name: test
+            # Одинарные кавычки: lefthook оборачивает команду в sh -c "…", двойные кавычки внутри
+            # снимают защиту с glob, и sh без globstar читает ** как *
+            run: node --test --test-reporter=dot 'test/unit/**/*.test.js'

@@ -1,26 +1,137 @@
-# blank-project
+# fastbuy-ca-creation-tracker
 
-Starter template for Node.js projects with ESM, TypeScript type-checking, ESLint (metarhia config), and Prettier.
+Telegram bot that tracks contract creations on BSC. It reports each new contract of the
+addresses you watch, writes the contracts to SQLite and shows how much the bytecode of a new
+contract matches the earlier ones. In the mode `all` it records each creation on the chain and
+also reports a contract of an unknown deployer whose bytecode is similar to a known one.
 
 ## Quick start
 
 ```bash
 pnpm install
-mv .env.example .env
+cp .env.example .env     # set TG_BOT_TOKEN and RPC_URL
 pnpm start
 ```
 
+1. Create a bot with [@BotFather](https://t.me/BotFather) and put its token into `TG_BOT_TOKEN`.
+2. Start the tracker and send `/catracker` to the bot. The bot answers with the chat ID.
+3. Put the chat ID into `TG_CHAT_IDS` and start the tracker again. For a group: add the bot to
+   the group, send `/catracker@your_bot` and use the ID from the answer.
+4. Send `/catracker`, open **👁 Watchlist** and press **➕ Add to watchlist**.
+
+The database is the file `data/tracker.db`. The watchlist, the settings and the scan position
+are in it, so a restart continues from the last scanned block.
+
+## Using the bot
+
+There is no web interface and one command only: `/catracker`. The bot reads nothing else, so
+it can share a chat with other bots.
+
+`/catracker` opens the menu in **one message**. Each button changes that same message; the bot
+sends no new message while you work. **✅ Finish** deletes the menu, so the chat is clean again.
+
+| Button                | What it does                                                          |
+| --------------------- | --------------------------------------------------------------------- |
+| 👁 Watchlist           | The watched addresses: add one, open one to see its contracts, rename or remove |
+| 🗂 Contracts           | The caught contracts: add one by hand, open one to see its matches, remove it |
+| 🔍 Check contract      | Asks for an address and shows the card of any contract                 |
+| ⚙️ Settings            | Mode, similarity alert level, and **🔄 Rescan blocks** to scan the latest blocks again |
+| 📊 Status              | Scan position, node state and counters                                 |
+| ✅ Finish              | Deletes the menu message and what is left of your messages             |
+
+**➕ Add to watchlist** is inside **👁 Watchlist**, and **➕ Add contract** is inside
+**🗂 Contracts**.
+
+There is one list of contracts, and the bytecode of each new contract is compared with all of
+it. A contract gets into the list in three ways:
+
+- a watched address created it;
+- you added it by hand with **➕ Add contract** — for a contract that was created before the
+  tracker started;
+- its bytecode matched a contract of the list at the alert level or more. So a similar contract
+  of an unknown deployer joins the list, and the next versions are compared with it too.
+
+**🗑 Remove contract** on a card deletes a contract from the list, for example a wrong match.
+
+When a button needs a value, the menu message shows the question. Send the answer to the chat:
+the bot reads it, deletes your message and shows the result in the menu message. A wrong
+answer is shown back with a **Try again** button. **✖️ Cancel** or any other button cancels the
+question; the bot stops to wait for the answer after 10 minutes.
+
+In a group:
+
+- send the answer as a **reply to the menu message**, unless the privacy mode of the bot is off
+  in @BotFather: a bot in a group gets only commands and replies to its messages;
+- make the bot an **administrator with the right to delete messages**, or it cannot delete your
+  `/catracker` and your answers. Its own menu message it can always delete.
+
+Alerts of new contracts are separate messages and stay in the chat. An alert of a similar
+contract has its own buttons: **Remove contract** (it is not the enemy) and **Watch deployer**.
+
+## What is watched
+
+A creation belongs to a watched address if the address is one of:
+
+- the **sender** of the transaction — a deployer wallet;
+- the **creator** — the account that executed `CREATE` / `CREATE2`, for example a factory;
+- the **recipient** of the transaction — a contract that deploys through another contract.
+
+## Modes
+
+- `watchlist` (default) — the tracker records and reports only the creations of the watched
+  addresses. It reads each block and traces only the transactions of these addresses.
+- `all` — the tracker records each creation. It reports the creations of the watched addresses
+  and each contract whose bytecode matches a contract of the list at the alert level or more.
+  This finds the enemy after a change of the deployer wallet. Creations without an alert are
+  not in the list; they are deleted after 14 days (`db.retentionDays` in
+  `src/config/config.ts`).
+
+## Bytecode match
+
+Each new contract is compared with the contracts of the list in **🗂 Contracts**:
+
+1. The compiler metadata at the end of the code is removed.
+2. The code is read as opcodes; the data of `PUSH` is dropped. Constants, addresses and jump
+   targets do not change the result.
+3. The match is the share of common 5-opcode windows (Jaccard index).
+
+On real BSC contracts this gives 100% for the same code with other constants, 70–85% for forks
+of one codebase and less than 15% for unrelated contracts. A match below 20% is not shown.
+
+The card also shows: identical code or the same code with other constants, the number of copies,
+function selectors in common, the size difference, the number of the contract of its sender and
+the implementation of an EIP-1167 minimal proxy.
+
+## The node and the trace API
+
+A node reports the contracts that other contracts create only in a trace. The tracker checks on
+start if the node has `debug_traceBlockByNumber`:
+
+- **with the trace API** — direct deploys and `CREATE` / `CREATE2` of contracts;
+- **without it** — direct deploys only. `/status` shows which case is active.
+
+In the mode `all` the tracker traces each block. In the mode `watchlist` it traces only the
+transactions that a watched address sent or received. A node without an archive can trace only
+the latest blocks (about 128): `/rescan` and the catch-up after a stop read only the direct
+deploys of older blocks and say so.
+
+After a stop the tracker scans the missed blocks, at most 20 000 (`follower.maxCatchUpBlocks`).
+
 ## Scripts
 
-| Command              | Description                  |
-| -------------------- | ---------------------------- |
-| `pnpm start`         | Run `app/main.js` with .env  |
-| `pnpm run typecheck` | Type-check with TypeScript   |
-| `pnpm run lint`      | Lint with ESLint             |
-| `pnpm run lint:fix`  | Lint and auto-fix            |
-| `pnpm run prettier`  | Format with Prettier         |
+| Command                 | Description                                                    |
+| ----------------------- | -------------------------------------------------------------- |
+| `pnpm start`            | Run the tracker with `.env`                                    |
+| `pnpm scan [blocks]`    | Print the creations of the latest blocks, without bot and DB   |
+| `pnpm compare 0x… 0x…`  | Print the bytecode match of two contracts                      |
+| `pnpm test`             | Unit tests                                                     |
+| `pnpm check`            | Type check, Prettier and ESLint                                |
+| `pnpm fix`              | Format and auto-fix                                            |
 
 ## Requirements
 
-- Node.js >= 24
-- pnpm
+- Node.js >= 26
+- pnpm >= 11.11
+- A BSC node; the debug API for the creations that contracts make
+
+The code layout is in [docs/architecture.md](docs/architecture.md).

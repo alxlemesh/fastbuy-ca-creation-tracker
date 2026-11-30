@@ -1,4 +1,14 @@
 node_modules
 .env*
-!.env.example
+!.env*.example
 .DS_Store
+
+# SQLite files
+data/*.db
+data/*.db-shm
+data/*.db-wal
+!data/.gitkeep
+
+# Claude Code (ignore local/personal, keep shared settings)
+.claude/settings.local.json
+.claude/projects/
