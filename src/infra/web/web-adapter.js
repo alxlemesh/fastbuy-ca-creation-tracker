@@ -1,11 +1,17 @@
 import { createServer } from 'node:http';
 import { ADDRESS_RE, toAddress } from '#src/utils/to-address.js';
-import { renderContractPage, renderDiffPage, renderIndexPage, renderMessagePage } from './pages.js';
+import {
+  renderContractPage,
+  renderDiffPage,
+  renderIndexPage,
+  renderMessagePage,
+  renderStoragePage,
+} from './pages.js';
 
 /**
  * @import { IncomingMessage, Server, ServerResponse } from 'node:http'
  * @import { ContractExplorer } from '#src/app/contract-explorer.js'
- * @import { Address } from '#src/app/domain/types.ts'
+ * @import { Address, Hex } from '#src/app/domain/types.ts'
  * @import { Logger } from '#src/utils/logger.ts'
  */
 
@@ -43,6 +49,9 @@ const createNotFound = (message) => ({
   html: renderMessagePage({ title: 'Not found', message }),
 });
 
+/** Hashed key of a storage slot: 32 bytes. */
+const STORAGE_KEY_RE = /^0x[0-9a-f]{64}$/;
+
 /**
  * @param {string | undefined} text
  * @returns {Address | null} null if the text is not an address
@@ -64,7 +73,7 @@ export class WebAdapter {
    * @param {Object} param
    * @param {WebConfig} param.config
    * @param {Logger} param.logger
-   * @param {Pick<ContractExplorer, 'listContracts' | 'getContract' | 'getContractView' | 'getDiffView'>} param.explorer
+   * @param {Pick<ContractExplorer, 'listContracts' | 'getContract' | 'getContractView' | 'getStorageView' | 'getDiffView'>} param.explorer
    */
   constructor({ config, logger, explorer }) {
     this.#config = config;
@@ -146,6 +155,9 @@ export class WebAdapter {
     if (section === undefined) return this.#serveIndex(url.searchParams.get('page'));
     const address = parseAddress(args[0]);
     if (section === 'contract' && args.length === 1 && address) return this.#serveContract(address);
+    if (section === 'contract' && args.length === 2 && args[1] === 'storage' && address) {
+      return this.#serveStorage(address, url.searchParams.get('start'));
+    }
     if (section === 'diff' && args.length === 1 && address) {
       return this.#redirectToMatchDiff(address);
     }
@@ -196,6 +208,20 @@ export class WebAdapter {
       return createNotFound(`${address} had no match at its creation, so it has no diff.`);
     }
     return { status: 302, headers: { location: `/diff/${address}/${contract.matchAddress}` } };
+  }
+
+  /**
+   * Reads the storage from the node: the page is opened by the button of the contract page.
+   * @param {Address} address
+   * @param {string | null} startText value of the `start` query parameter
+   * @returns {Promise<PageResponse>}
+   */
+  async #serveStorage(address, startText) {
+    const startKey =
+      startText !== null && STORAGE_KEY_RE.test(startText) ? /** @type {Hex} */ (startText) : null;
+    const view = await this.#explorer.getStorageView(address, startKey);
+    if (!view) return createNotFound(`${address} is not a recorded contract.`);
+    return { status: 200, html: renderStoragePage(view, this.#createContext()) };
   }
 
   /**

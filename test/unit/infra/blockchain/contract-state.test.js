@@ -1,7 +1,11 @@
 /* eslint-disable camelcase */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { makeReadCreationState, makeReadStorage } from '#src/infra/blockchain/contract-state.js';
+import {
+  makeDumpStorage,
+  makeReadCreationState,
+  makeReadStorage,
+} from '#src/infra/blockchain/contract-state.js';
 import { CONTRACT_A, CONTRACT_B, TX_HASH } from '#test/_support/fixtures/addresses.js';
 import { createRecordingLogger } from '#test/_support/mocks/logger.js';
 
@@ -182,5 +186,61 @@ describe('makeReadStorage', () => {
 
     assert.deepEqual(await readStorage(CONTRACT_A, []), []);
     assert.equal(client.requests.length, 0);
+  });
+});
+
+describe('makeDumpStorage', () => {
+  const BLOCK = { hash: `0x${'bb'.repeat(32)}`, number: '0x1f4' };
+
+  it('returns the slots of the contract at the latest block with the key of the next page', async () => {
+    const client = createTestClient({
+      eth_getBlockByNumber: () => BLOCK,
+      debug_storageRangeAt: () => ({
+        storage: {
+          [toWord(200)]: { key: null, value: toWord(2) },
+          [toWord(100)]: { key: toWord(5), value: toWord(1) },
+        },
+        nextKey: toWord(300),
+      }),
+    });
+    const dumpStorage = makeDumpStorage({ client, logger: createRecordingLogger() });
+
+    const dump = await dumpStorage(CONTRACT_A, toWord(50), 500);
+
+    assert.deepEqual(dump, {
+      blockNumber: 500,
+      entries: [
+        { hashedKey: toWord(100), slot: toWord(5), value: toWord(1) },
+        { hashedKey: toWord(200), slot: null, value: toWord(2) },
+      ],
+      nextKey: toWord(300),
+    });
+    assert.deepEqual(client.requests[0].params, ['latest', false]);
+    assert.deepEqual(client.requests[1].params, [BLOCK.hash, 0, CONTRACT_A, toWord(50), 500]);
+  });
+
+  it('starts the first page at the zero key', async () => {
+    const client = createTestClient({
+      eth_getBlockByNumber: () => BLOCK,
+      debug_storageRangeAt: () => ({ storage: {}, nextKey: null }),
+    });
+    const dumpStorage = makeDumpStorage({ client, logger: createRecordingLogger() });
+
+    const dump = await dumpStorage(CONTRACT_A, null, 500);
+
+    assert.deepEqual(dump, { blockNumber: 500, entries: [], nextKey: null });
+    assert.equal(client.requests[1].params[3], toWord(0));
+  });
+
+  it('returns null if the node has no storage dump', async () => {
+    const logger = createRecordingLogger();
+    const client = createTestClient({
+      eth_getBlockByNumber: () => BLOCK,
+      debug_storageRangeAt: failRequest,
+    });
+    const dumpStorage = makeDumpStorage({ client, logger });
+
+    assert.equal(await dumpStorage(CONTRACT_A, null, 500), null);
+    assert.equal(logger.find('Failed to dump the storage').level, 'warn');
   });
 });

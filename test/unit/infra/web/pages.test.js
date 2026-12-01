@@ -6,13 +6,19 @@ import {
   renderDiffPage,
   renderIndexPage,
   renderMessagePage,
+  renderStoragePage,
 } from '#src/infra/web/pages.js';
 import { createTestContract } from '#test/_support/factories/creation.js';
-import { createTestContractView, createTestDiffView } from '#test/_support/factories/views.js';
+import {
+  createTestContractView,
+  createTestDiffView,
+  createTestStorageView,
+} from '#test/_support/factories/views.js';
 import { CONTRACT_A, CONTRACT_B, DEPLOYER, TX_HASH } from '#test/_support/fixtures/addresses.js';
 
 /**
- * @import { Hex } from '#src/app/domain/types.ts'
+ * @import { StorageRow, StorageView } from '#src/app/contract-explorer.js'
+ * @import { Hex, SlotLabel } from '#src/app/domain/types.ts'
  * @import { PageContext } from '#src/infra/web/pages.js'
  */
 
@@ -144,13 +150,13 @@ describe('renderContractPage', () => {
     assert.match(html, /The node did not trace the creation transaction/);
   });
 
-  it('shows each slot with its value at creation and now, and marks a value that changed', () => {
+  it('shows each slot that the creation wrote with its value and the reading of the value', () => {
     const view = createTestContractView({
       creation: { initCode: '0x6080', txInput: '0x6080', storage: [] },
       storage: {
         slots: [
-          { slot: toWord(0), atCreation: toWord(1000), current: toWord(1000) },
-          { slot: toWord(5), atCreation: toWord(7), current: toWord(8) },
+          { slot: toWord(0), value: toWord(1000) },
+          { slot: toWord(5), value: toWord(7) },
         ],
         total: 2,
       },
@@ -158,32 +164,28 @@ describe('renderContractPage', () => {
 
     const html = renderContractPage(view, CONTEXT);
 
-    const rows = html.match(/<tr[^>]*>\s*<td><code>0x[05]<\/code>[\s\S]*?<\/tr>/g) ?? [];
+    const rows = html.match(/<tr>\s*<td><code>0x[05]<\/code>[\s\S]*?<\/tr>/g) ?? [];
     assert.equal(rows.length, 2);
-    assert.doesNotMatch(rows[0], /class="changed"/);
+    assert.match(rows[0], new RegExp(toWord(1000)));
     assert.match(rows[0], /1,000/);
-    assert.match(rows[1], /class="changed"/);
-    assert.match(rows[1], new RegExp(toWord(8)));
+    assert.match(rows[1], new RegExp(toWord(7)));
   });
 
-  it('says that the current values are not known if the node did not answer', () => {
-    const view = createTestContractView({
-      creation: { initCode: '0x6080', txInput: '0x6080', storage: [] },
-      storage: { slots: [{ slot: toWord(0), atCreation: toWord(1), current: null }], total: 1 },
-    });
+  it('has a button that opens the current storage of the contract', () => {
+    const html = renderContractPage(createTestContractView(), CONTEXT);
 
-    const html = renderContractPage(view, CONTEXT);
-
-    assert.match(html, /The node did not answer/);
+    assert.match(
+      html,
+      new RegExp(
+        `<a class="button" href="/contract/${CONTRACT_A}/storage">Load current storage</a>`,
+      ),
+    );
   });
 
   it('says how many slots are shown if the creation wrote more than the page holds', () => {
     const view = createTestContractView({
       creation: { initCode: '0x6080', txInput: '0x6080', storage: [] },
-      storage: {
-        slots: [{ slot: toWord(0), atCreation: toWord(1), current: toWord(1) }],
-        total: 300,
-      },
+      storage: { slots: [{ slot: toWord(0), value: toWord(1) }], total: 300 },
     });
 
     const html = renderContractPage(view, CONTEXT);
@@ -234,6 +236,182 @@ describe('renderContractPage', () => {
 
     assert.match(html, /<code>0xdeadbeef<\/code>/);
     assert.match(html, /0xdeadbeef0011/);
+  });
+});
+
+describe('renderStoragePage', () => {
+  /**
+   * @param {SlotLabel} label
+   * @param {Partial<StorageRow>} [overrides]
+   * @returns {StorageRow}
+   */
+  const createRow = (label, overrides = {}) => ({
+    label,
+    value: toWord(1000),
+    atCreation: null,
+    ...overrides,
+  });
+
+  /**
+   * @param {StorageRow[]} rows
+   * @param {Partial<StorageView>} [overrides]
+   */
+  const render = (rows, overrides = {}) =>
+    renderStoragePage(createTestStorageView({ rows, ...overrides }), CONTEXT);
+
+  it('shows the block of the storage and a link back to the contract', () => {
+    const html = render([createRow({ kind: 'variable', slot: toWord(3) })]);
+
+    assert.match(html, /block 500/);
+    assert.match(html, new RegExp(`href="/contract/${CONTRACT_A}"`));
+  });
+
+  it('shows a state variable by its slot number with its value and the reading of the value', () => {
+    const html = render([createRow({ kind: 'variable', slot: toWord(3) })]);
+
+    assert.match(html, /<td><code>0x3<\/code><\/td>/);
+    assert.match(
+      html,
+      new RegExp(`<code>${toWord(1000)}</code><span class="reading">1,000</span>`),
+    );
+  });
+
+  it('shows a mapping entry by the slot of the mapping and its key', () => {
+    const label = /** @type {SlotLabel} */ ({
+      kind: 'mapping',
+      slot: toWord(1n << 200n),
+      base: 1,
+      keys: [DEPLOYER],
+    });
+
+    const html = render([createRow(label)]);
+
+    assert.match(
+      html,
+      new RegExp(
+        `<code>0x1</code>\\[<a href="https://bscscan.com/address/${DEPLOYER}"[^>]*>0x3add…907f</a>\\]`,
+      ),
+    );
+  });
+
+  it('shows an entry of a mapping of mappings with its two keys', () => {
+    const label = /** @type {SlotLabel} */ ({
+      kind: 'mapping',
+      slot: toWord(1n << 200n),
+      base: 2,
+      keys: [DEPLOYER, CONTRACT_B],
+    });
+
+    const html = render([createRow(label)]);
+
+    assert.match(
+      html,
+      /<code>0x2<\/code>\[<a [^>]*>0x3add…907f<\/a>\]\[<a [^>]*>0x0000…00b2<\/a>\]/,
+    );
+  });
+
+  it('shows an array element by the slot of the array and its index', () => {
+    const html = render([
+      createRow({ kind: 'array', slot: toWord(1n << 200n), base: 7, index: 3 }),
+    ]);
+
+    assert.match(html, /<code>0x7<\/code>\[3\]/);
+  });
+
+  it('shows a named slot by its name', () => {
+    const label = /** @type {SlotLabel} */ ({
+      kind: 'named',
+      slot: toWord(1n << 200n),
+      name: 'EIP-1967 implementation',
+    });
+
+    const html = render([createRow(label)]);
+
+    assert.match(html, /EIP-1967 implementation/);
+  });
+
+  it('says that the key is not known for a slot with a hashed number', () => {
+    const slot = /** @type {Hex} */ (`0x${'ab'.repeat(32)}`);
+
+    const html = render([createRow({ kind: 'variable', slot })]);
+
+    assert.match(html, new RegExp(`title="${slot}">0xabababab…abababab</code>`));
+    assert.match(html, /key not known/);
+  });
+
+  it('says that the slot is not known for a slot that the node gives only by its hash', () => {
+    const hashedKey = /** @type {Hex} */ (`0x${'cd'.repeat(32)}`);
+
+    const html = render([createRow({ kind: 'unknown', hashedKey })]);
+
+    assert.match(html, /slot not known/);
+    assert.match(html, new RegExp(`title="${hashedKey}"`));
+  });
+
+  it('has no column of the creation values if the creation storage is not recorded', () => {
+    const html = render([createRow({ kind: 'variable', slot: toWord(3) })]);
+
+    assert.doesNotMatch(html, /Value at creation/);
+  });
+
+  it('shows the value at creation and marks a slot whose value changed', () => {
+    const html = render(
+      [
+        createRow({ kind: 'variable', slot: toWord(3) }, { atCreation: toWord(1000) }),
+        createRow({ kind: 'variable', slot: toWord(4) }, { atCreation: toWord(7) }),
+        createRow({ kind: 'variable', slot: toWord(5) }),
+      ],
+      { hasCreationStorage: true },
+    );
+
+    const rows = html.match(/<tr[^>]*>\s*<td><code>0x[345]<\/code>[\s\S]*?<\/tr>/g) ?? [];
+    assert.match(html, /Value at creation/);
+    assert.equal(rows.length, 3);
+    assert.doesNotMatch(rows[0], /class="changed"/);
+    assert.match(rows[1], /class="changed"/);
+    assert.match(rows[1], new RegExp(toWord(7)));
+    assert.doesNotMatch(rows[2], /class="changed"/);
+    assert.match(rows[2], /not written/);
+  });
+
+  it('links to the next page of a storage that has more slots', () => {
+    const html = render([createRow({ kind: 'variable', slot: toWord(3) })], {
+      nextKey: toWord(77),
+    });
+
+    assert.match(html, new RegExp(`href="/contract/${CONTRACT_A}/storage\\?start=${toWord(77)}"`));
+  });
+
+  it('has no link to a next page on the last page', () => {
+    const html = render([createRow({ kind: 'variable', slot: toWord(3) })]);
+
+    assert.doesNotMatch(html, /\?start=/);
+  });
+
+  it('says that the contract has no storage for an empty dump', () => {
+    const html = render([]);
+
+    assert.match(html, /has no storage/);
+  });
+
+  it('says that only the slots of the creation are shown if the node has no storage dump', () => {
+    const html = render(
+      [createRow({ kind: 'variable', slot: toWord(3) }, { atCreation: toWord(1) })],
+      {
+        source: 'slots',
+        blockNumber: null,
+        hasCreationStorage: true,
+      },
+    );
+
+    assert.match(html, /The node has no storage dump/);
+    assert.match(html, /<td><code>0x3<\/code><\/td>/);
+  });
+
+  it('says that the node gave nothing if the storage could not be read', () => {
+    const html = render([], { source: 'none', blockNumber: null });
+
+    assert.match(html, /The node did not give the storage/);
   });
 });
 

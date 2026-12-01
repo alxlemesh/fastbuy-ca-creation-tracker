@@ -92,8 +92,10 @@ export const config = {
   },
 
   explorer: {
-    // each slot of a contract page is one request to the node
+    // creation slots on a contract page; on a node without a storage dump each one is a request
     maxStorageSlots: 256,
+    // slots that one click of "Load current storage" reads from the node
+    storagePageSize: 1000,
     diffContext: 3,
   } satisfies ContractExplorerConfig,
 

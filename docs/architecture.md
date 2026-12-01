@@ -46,7 +46,7 @@ BlockFollower ──scanBlock(n, scope)──► creation-scan (node)
 browser ──GET /contract/0x…──► WebAdapter ──► ContractExplorer ──► ContractStore, CreationStore
                                                     │
                                                     ├─► Decompiler, DiffLines ──► analysis worker
-                                                    └─► ReadStorage (node)
+                                                    └─► DumpStorage, ReadStorage (node)
 ```
 
 - `CreationRecorder` saves the init code of a detected contract at once and then asks the node
@@ -54,7 +54,8 @@ browser ──GET /contract/0x…──► WebAdapter ──► ContractExplorer
   made at the alert, not at the first open of a page: a node without an archive can trace
   only the latest blocks.
 - `ContractExplorer` builds the data of a page from the stores. It decompiles a code on the
-  first view and caches the result by code hash, an error too.
+  first view and caches the result by code hash, an error too. Only the storage page asks the
+  node: it reads the full storage and labels each slot with `storage-layout.js`.
 - `WebAdapter` routes a request to the explorer and `pages.js` renders the data as HTML. The
   pages have no scripts.
 
@@ -102,6 +103,14 @@ browser ──GET /contract/0x…──► WebAdapter ──► ContractExplorer
   the process.
 - **The pages show only what the stores have.** A contract without a reason has no stored
   code and no page content. The web adapter never asks the node for code.
+- **The node is asked for storage only on a click.** The contract page shows the storage that
+  was recorded at the creation. The full storage is a separate page behind a button, because
+  the dump of a large contract is a heavy request for the node.
+- **A slot is labelled by trial, not by a layout.** The node gives a slot by the hash of its
+  number, and a bytecode has no storage layout. The explorer hashes the small slot numbers
+  and the mapping slots of the addresses it knows for the contract — about 26,000 hashes,
+  0.1 s — and matches them with the dump. A slot that no trial gives stays unknown; the page
+  says so and does not guess.
 
 ## Tests
 

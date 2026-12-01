@@ -116,7 +116,8 @@ The tracker serves read-only web pages on port 9999. Only the contracts of the l
 | Address               | What it shows                                                        |
 | --------------------- | -------------------------------------------------------------------- |
 | `/`                   | The contracts of the list, the newest first                          |
-| `/contract/0x…`       | Decompiled code, bytecode and opcodes, storage, creation data        |
+| `/contract/0x…`       | Decompiled code, bytecode and opcodes, creation storage and data     |
+| `/contract/0x…/storage` | The storage of the contract now, read from the node                |
 | `/diff/0x…`           | The diff of the contract with its best match at creation             |
 | `/diff/0xNEW/0xBASE`  | The diff of any two contracts of the list                            |
 
@@ -131,10 +132,25 @@ opcodes. In the opcode diff a `~` line is the same opcode with other `PUSH` data
 an address or a jump target — so a changed constant does not show the code around it as new.
 
 **Storage.** When a contract gives an alert, the tracker asks the node for the storage slots
-that the creation transaction wrote. The page shows each slot with its value at creation and
-its value now, and marks a value that changed. This needs the debug API of the node; without
-it, and for a contract added by hand, the page says that the storage is not known. A slot that
-the contract wrote for the first time after its creation is not on the page.
+that the creation transaction wrote. The contract page shows these slots with their values at
+creation; it does not ask the node. The button **Load current storage** opens
+`/contract/0x…/storage`: this page reads the full storage of the contract from the node
+(`debug_storageRangeAt`), 1,000 slots in one page, and marks a value that changed after the
+creation.
+
+The node gives a slot by the hash of its number, not by the number. So the page finds what a
+slot is:
+
+- a state variable — by the hash of the slot numbers 0–63;
+- a mapping entry — by trying the addresses that the tracker knows for the contract as the
+  key: the parties of its creation and the addresses in its constructor arguments, code and
+  storage values. Such a slot shows as `0x1[0xabc…]`: the mapping at slot 1, the key in
+  brackets. A mapping of mappings shows two keys;
+- an entry whose key is not one of these addresses — the value with "slot not known".
+
+A node that runs with `--cache.preimages` gives the slot numbers itself. A node without
+`debug_storageRangeAt` gives no full storage: the page then reads only the slots that were
+recorded at the creation.
 
 **Creation data.** The input of the creation transaction, the init code and the constructor
 arguments: the bytes of the init code after the runtime code, as 32-byte words.

@@ -176,3 +176,38 @@ export interface CreationData {
 
 /** Result of a decompiler: the source, or the reason why there is none. */
 export type Decompilation = { source: string; error: null } | { source: null; error: string };
+
+/**
+ * What a storage slot of a contract is.
+ *
+ * `variable` — a slot that is known by its number: a state variable if the number is small, an
+ * entry of a mapping or of an array with an unknown key if the number is a hash;
+ * `mapping` — the entry of the mapping at the slot `base` for the keys, one key per mapping level;
+ * `array` — the element `index` of the data of a dynamic array or of a long string at `base`;
+ * `named` — a slot with a standard meaning; `unknown` — a slot whose number is not known: the
+ * node gives only the hash of the number.
+ */
+export type SlotLabel =
+  | { kind: 'variable'; slot: Hex }
+  | { kind: 'mapping'; slot: Hex; base: number; keys: Address[] }
+  | { kind: 'array'; slot: Hex; base: number; index: number }
+  | { kind: 'named'; slot: Hex; name: string }
+  | { kind: 'unknown'; hashedKey: Hex };
+
+/** One slot of a storage dump of the node. */
+export interface StorageDumpEntry {
+  /** Hash of the slot number: the key of the slot in the storage of the node. */
+  hashedKey: Hex;
+  /** Slot number, null if the node does not keep the numbers of the slots it hashed. */
+  slot: Hex | null;
+  value: Hex;
+}
+
+/** A page of the storage of a contract in the order of the hashed keys. */
+export interface StorageDump {
+  /** Block whose start state the dump shows. */
+  blockNumber: number;
+  entries: StorageDumpEntry[];
+  /** Hashed key that the next page starts with, null if this page is the last one. */
+  nextKey: Hex | null;
+}

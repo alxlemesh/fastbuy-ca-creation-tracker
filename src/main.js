@@ -9,7 +9,11 @@ import {
   createDecompiler,
   makeDiffLines,
 } from './infra/analysis/analysis-runner.js';
-import { makeReadCreationState, makeReadStorage } from './infra/blockchain/contract-state.js';
+import {
+  makeDumpStorage,
+  makeReadCreationState,
+  makeReadStorage,
+} from './infra/blockchain/contract-state.js';
 import { detectTraceSupport, makeScanBlock } from './infra/blockchain/creation-scan/scan-block.js';
 import {
   createPublicClient,
@@ -109,6 +113,8 @@ const contractExplorer = new ContractExplorer({
   decompiler: createDecompiler(analysisRunner),
   diffLines: makeDiffLines(analysisRunner),
   readStorage: makeReadStorage({ client: publicClient, logger }),
+  dumpStorage: makeDumpStorage({ client: publicClient, logger }),
+  hash: hashCode,
   config: config.explorer,
 });
 

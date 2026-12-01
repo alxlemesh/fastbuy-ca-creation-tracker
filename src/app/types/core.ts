@@ -6,7 +6,7 @@ import type {
   Decompilation,
   DiffOp,
   Hex,
-  StorageSlot,
+  StorageDump,
   TrackReason,
   WatchEntry,
 } from '#src/app/domain/types.ts';
@@ -118,6 +118,16 @@ export interface ReadCreationState {
  */
 export interface ReadStorage {
   (address: Address, slots: Hex[]): Promise<Hex[] | null>;
+}
+
+/**
+ * Reads a page of the full storage of a contract at the latest block, in the order of the
+ * hashed slot keys.
+ * @param startKey hashed key that the page starts with, null for the first page
+ * @returns null if the node has no storage dump or does not answer
+ */
+export interface DumpStorage {
+  (address: Address, startKey: Hex | null, limit: number): Promise<StorageDump | null>;
 }
 
 export interface CreationStore {

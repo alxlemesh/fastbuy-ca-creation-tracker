@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { WebAdapter } from '#src/infra/web/web-adapter.js';
 import { createTestContract } from '#test/_support/factories/creation.js';
-import { createTestContractView, createTestDiffView } from '#test/_support/factories/views.js';
+import {
+  createTestContractView,
+  createTestDiffView,
+  createTestStorageView,
+} from '#test/_support/factories/views.js';
 import { CONTRACT_A, CONTRACT_B, CONTRACT_C } from '#test/_support/fixtures/addresses.js';
 import { createRecordingLogger } from '#test/_support/mocks/logger.js';
 
@@ -29,7 +33,7 @@ const startAdapter = async (overrides = {}) => {
   };
   /** @type {{name: string, args: unknown[]}[]} */
   const calls = [];
-  /** @type {Pick<ContractExplorer, 'listContracts' | 'getContract' | 'getContractView' | 'getDiffView'>} */
+  /** @type {ConstructorParameters<typeof WebAdapter>[0]['explorer']} */
   const explorer = {
     listContracts: (page) => {
       calls.push({ name: 'listContracts', args: [page] });
@@ -38,6 +42,10 @@ const startAdapter = async (overrides = {}) => {
     getContract: (address) => contracts[address],
     getContractView: async (address) =>
       contracts[address] ? createTestContractView({ contract: contracts[address] }) : null,
+    getStorageView: async (address, startKey) => {
+      calls.push({ name: 'getStorageView', args: [address, startKey] });
+      return contracts[address] ? createTestStorageView({ contract: contracts[address] }) : null;
+    },
     getDiffView: async (address, baseAddress) =>
       contracts[address] && contracts[baseAddress]
         ? { ok: true, view: createTestDiffView() }
@@ -144,6 +152,47 @@ describe('WebAdapter', () => {
 
     assert.equal((await request('/contract/0x123')).status, 404);
     assert.equal((await request(`/diff/${CONTRACT_A}/nothing`)).status, 404);
+  });
+
+  it('serves the current storage of a recorded contract from its first page', async () => {
+    const { request, calls } = await startAdapter();
+
+    const response = await request(`/contract/${CONTRACT_A}/storage`);
+
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /Storage of/);
+    assert.deepEqual(calls, [{ name: 'getStorageView', args: [CONTRACT_A, null] }]);
+  });
+
+  it('serves the page of the storage that starts at the key of the query', async () => {
+    const { request, calls } = await startAdapter();
+    const key = `0x${'ab'.repeat(32)}`;
+
+    await request(`/contract/${CONTRACT_A}/storage?start=${key}`);
+
+    assert.deepEqual(calls, [{ name: 'getStorageView', args: [CONTRACT_A, key] }]);
+  });
+
+  it('serves the first page of the storage for a start that is not a storage key', async () => {
+    const { request, calls } = await startAdapter();
+
+    await request(`/contract/${CONTRACT_A}/storage?start=0x12`);
+
+    assert.deepEqual(calls, [{ name: 'getStorageView', args: [CONTRACT_A, null] }]);
+  });
+
+  it('answers 404 for the storage of a contract that is not recorded', async () => {
+    const { request } = await startAdapter();
+
+    const response = await request(`/contract/${CONTRACT_C}/storage`);
+
+    assert.equal(response.status, 404);
+  });
+
+  it('answers 404 for an unknown page of a contract', async () => {
+    const { request } = await startAdapter();
+
+    assert.equal((await request(`/contract/${CONTRACT_A}/admin`)).status, 404);
   });
 
   it('serves the diff of two contracts', async () => {

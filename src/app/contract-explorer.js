@@ -8,25 +8,49 @@ import {
 import { findConstructorArgs } from '#src/app/domain/constructor-args.js';
 import { disassemble } from '#src/app/domain/disassembly.js';
 import { buildDiffRows, collapseDiffRows, countDiffRows } from '#src/app/domain/line-diff.js';
+import {
+  compareSlotLabels,
+  createSlotIndex,
+  listKeyCandidates,
+} from '#src/app/domain/storage-layout.js';
 
 /**
- * @import { Address, Contract, CreationData, Decompilation, DiffItem, DiffStats, Disassembly, Hex, Similarity, StorageSlot } from '#src/app/domain/types.ts'
- * @import { ContractStore, CreationStore, DecompilationStore, Decompiler, DiffLines, ReadStorage } from '#src/app/types/core.ts'
+ * @import { Address, Contract, CreationData, Decompilation, DiffItem, DiffStats, Disassembly, Hex, Similarity, SlotLabel, StorageDump, StorageSlot } from '#src/app/domain/types.ts'
+ * @import { ContractStore, CreationStore, DecompilationStore, Decompiler, DiffLines, DumpStorage, HashCode, ReadStorage } from '#src/app/types/core.ts'
  */
 
 /**
  * @typedef {Object} ContractExplorerConfig
- * @property {number} maxStorageSlots largest number of storage slots in one view
- * @property {number} diffContext     equal lines that a diff keeps on each side of a change
+ * @property {number} maxStorageSlots  largest number of creation slots in a contract view, and
+ *   of slots that a storage view reads one by one
+ * @property {number} storagePageSize  slots in one page of the full storage
+ * @property {number} diffContext      equal lines that a diff keeps on each side of a change
  */
 
 /**
- * One storage slot of a contract view.
- * @typedef {Object} StorageSlotView
- * @property {Hex} slot
- * @property {Hex} atCreation   value after the creation transaction
- * @property {Hex | null} current value now; null if the node did not answer
+ * One slot of a storage view.
+ * @typedef {Object} StorageRow
+ * @property {SlotLabel} label
+ * @property {Hex} value             value now
+ * @property {Hex | null} atCreation value after the creation transaction; null if the creation
+ *   did not write the slot, or the number of the slot is not known
  */
+
+/**
+ * The storage of a contract as the node has it now.
+ * @typedef {Object} StorageView
+ * @property {Contract} contract
+ * @property {'dump' | 'slots' | 'none'} source `dump` — a page of the full storage; `slots` —
+ *   only the slots that the creation wrote, because the node has no storage dump; `none` —
+ *   the node gave nothing
+ * @property {number | null} blockNumber  block of the dump, null for the other sources
+ * @property {StorageRow[]} rows          state variables first
+ * @property {Hex | null} nextKey         key of the next page of the dump, null on the last page
+ * @property {boolean} hasCreationStorage the storage that the creation wrote is recorded
+ */
+
+/** @type {Hex} */
+const ZERO_WORD = `0x${'0'.repeat(64)}`;
 
 /**
  * What the tracker knows about the code and the creation of one recorded contract.
@@ -38,8 +62,9 @@ import { buildDiffRows, collapseDiffRows, countDiffRows } from '#src/app/domain/
  * @property {Decompilation | null} decompilation null without code
  * @property {CreationData | null} creation       null if the creation was not recorded
  * @property {Hex | null} constructorArgs         null if they are not known
- * @property {{ slots: StorageSlotView[], total: number } | null} storage slots that the creation
- *   transaction wrote, at most `maxStorageSlots` of `total`; null if the node did not trace it
+ * @property {{ slots: StorageSlot[], total: number } | null} storage slots that the creation
+ *   transaction wrote with their values after it, at most `maxStorageSlots` of `total`; null if
+ *   the node did not trace it
  * @property {Contract | null} match              best match at creation, if it is still recorded
  */
 
@@ -103,6 +128,8 @@ export class ContractExplorer {
   #decompiler;
   #diffLines;
   #readStorage;
+  #dumpStorage;
+  #hash;
   #config;
 
   /**
@@ -113,6 +140,8 @@ export class ContractExplorer {
    * @param {Decompiler} param.decompiler
    * @param {DiffLines} param.diffLines
    * @param {ReadStorage} param.readStorage
+   * @param {DumpStorage} param.dumpStorage
+   * @param {HashCode} param.hash keccak256, for the slots of mapping entries
    * @param {ContractExplorerConfig} param.config
    */
   constructor({
@@ -122,6 +151,8 @@ export class ContractExplorer {
     decompiler,
     diffLines,
     readStorage,
+    dumpStorage,
+    hash,
     config,
   }) {
     this.#store = store;
@@ -130,6 +161,8 @@ export class ContractExplorer {
     this.#decompiler = decompiler;
     this.#diffLines = diffLines;
     this.#readStorage = readStorage;
+    this.#dumpStorage = dumpStorage;
+    this.#hash = hash;
     this.#config = config;
   }
 
@@ -155,7 +188,7 @@ export class ContractExplorer {
 
   /**
    * Builds the view of a recorded contract. Decompiles its code if no contract with this code
-   * was viewed before.
+   * was viewed before. Does not ask the node.
    * @param {Address} address
    * @returns {Promise<ContractView | null>} null if the address is not recorded
    */
@@ -174,8 +207,47 @@ export class ContractExplorer {
       creation,
       constructorArgs:
         creation && hasRuntimeCode ? findConstructorArgs(creation.initCode, code) : null,
-      storage: creation?.storage ? await this.#viewStorage(address, creation.storage) : null,
+      storage: creation?.storage
+        ? {
+            slots: creation.storage.slice(0, this.#config.maxStorageSlots),
+            total: creation.storage.length,
+          }
+        : null,
       match: (contract.matchAddress && this.#store.get(contract.matchAddress)) || null,
+    };
+  }
+
+  /**
+   * Reads the storage of a recorded contract from the node and tells what each slot is.
+   *
+   * The node gives a slot by the hash of its number. The number of a state variable is found
+   * by its hash; the key of a mapping entry is found among the addresses that the tracker knows
+   * for the contract: the parties of its creation and the addresses in its constructor
+   * arguments, code and storage.
+   * @param {Address} address
+   * @param {Hex | null} startKey hashed key that the page starts with, null for the first page
+   * @returns {Promise<StorageView | null>} null if the address is not recorded
+   */
+  async getStorageView(address, startKey) {
+    const contract = this.#store.get(address);
+    if (!contract) return null;
+    const creation = this.#creationStore.get(address);
+    const creationSlots = creation?.storage ?? [];
+    const dump = await this.#dumpStorage(address, startKey, this.#config.storagePageSize);
+    const rows = dump
+      ? this.#listDumpRows(contract, dump, creationSlots, startKey === null)
+      : await this.#readCreationRows(contract, creationSlots);
+    /** @type {StorageView['source']} */
+    let source = 'none';
+    if (dump) source = 'dump';
+    else if (rows.length > 0) source = 'slots';
+    return {
+      contract,
+      source,
+      blockNumber: dump?.blockNumber ?? null,
+      rows: rows.sort((a, b) => compareSlotLabels(a.label, b.label)),
+      nextKey: dump?.nextKey ?? null,
+      hasCreationStorage: Boolean(creation?.storage),
     };
   }
 
@@ -235,24 +307,76 @@ export class ContractExplorer {
   }
 
   /**
-   * @param {Address} address
-   * @param {StorageSlot[]} storage slots that the creation transaction wrote
-   * @returns {Promise<NonNullable<ContractView['storage']>>}
+   * @param {Contract} contract
+   * @param {StorageSlot[]} creationSlots slots that the creation transaction wrote
+   * @param {Hex[]} values storage values now: an address in a value can be a mapping key
    */
-  async #viewStorage(address, storage) {
-    const shown = storage.slice(0, this.#config.maxStorageSlots);
-    const current = await this.#readStorage(
-      address,
-      shown.map((it) => it.slot),
+  #createSlotIndex(contract, creationSlots, values) {
+    const code = this.#store.readCode(contract.codeHash);
+    const initCode = this.#creationStore.get(contract.address)?.initCode;
+    const hasArgs = code && initCode && contract.codeKind === 'runtime';
+    return createSlotIndex({
+      keys: listKeyCandidates({
+        contract,
+        constructorArgs: hasArgs ? findConstructorArgs(initCode, code) : null,
+        instructions: code ? disassemble(code).instructions : [],
+        values: [...values, ...creationSlots.map((it) => it.value)],
+      }),
+      knownSlots: creationSlots.map((it) => it.slot),
+      hash: this.#hash,
+    });
+  }
+
+  /**
+   * @param {Contract} contract
+   * @param {StorageDump} dump
+   * @param {StorageSlot[]} creationSlots slots that the creation transaction wrote
+   * @param {boolean} isFirstPage
+   * @returns {StorageRow[]} the slots of the dump; a dump that is the full storage also gives
+   *   the creation slots that it does not have: their value now is zero
+   */
+  #listDumpRows(contract, dump, creationSlots, isFirstPage) {
+    const index = this.#createSlotIndex(
+      contract,
+      creationSlots,
+      dump.entries.map((it) => it.value),
     );
-    return {
-      slots: shown.map(({ slot, value }, index) => ({
-        slot,
-        atCreation: value,
-        current: current ? current[index] : null,
-      })),
-      total: storage.length,
-    };
+    const atCreation = new Map(creationSlots.map(({ slot, value }) => [slot, value]));
+    /** @type {StorageRow[]} */
+    const rows = dump.entries.map(({ hashedKey, slot, value }) => {
+      const label = index.labelHashedKey(hashedKey, slot);
+      const before = label.kind === 'unknown' ? undefined : atCreation.get(label.slot);
+      if (label.kind !== 'unknown') atCreation.delete(label.slot);
+      return { label, value, atCreation: before ?? null };
+    });
+    const isFullStorage = isFirstPage && dump.nextKey === null;
+    if (!isFullStorage) return rows;
+    for (const [slot, value] of atCreation) {
+      rows.push({ label: index.labelSlot(slot), value: ZERO_WORD, atCreation: value });
+    }
+    return rows;
+  }
+
+  /**
+   * Reads the values now of the slots that the creation wrote, for a node without a storage dump.
+   * @param {Contract} contract
+   * @param {StorageSlot[]} creationSlots
+   * @returns {Promise<StorageRow[]>} no rows if there are no slots or the node does not answer
+   */
+  async #readCreationRows(contract, creationSlots) {
+    const slots = creationSlots.slice(0, this.#config.maxStorageSlots);
+    if (slots.length === 0) return [];
+    const values = await this.#readStorage(
+      contract.address,
+      slots.map((it) => it.slot),
+    );
+    if (!values) return [];
+    const index = this.#createSlotIndex(contract, creationSlots, values);
+    return slots.map(({ slot, value }, position) => ({
+      label: index.labelSlot(slot),
+      value: values[position],
+      atCreation: value,
+    }));
   }
 
   /**

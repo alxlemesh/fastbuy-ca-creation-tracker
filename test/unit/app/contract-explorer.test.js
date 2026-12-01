@@ -7,13 +7,19 @@ import { initDB } from '#src/infra/db/db.js';
 import { createDecompilationStore } from '#src/infra/db/decompilation-store.js';
 import { hashTestCode } from '#test/_support/factories/bytecode.js';
 import { createTestContract } from '#test/_support/factories/creation.js';
-import { CONTRACT_A, CONTRACT_B, CONTRACT_C } from '#test/_support/fixtures/addresses.js';
+import {
+  CONTRACT_A,
+  CONTRACT_B,
+  CONTRACT_C,
+  DEPLOYER,
+  FACTORY,
+} from '#test/_support/fixtures/addresses.js';
 import { createTestDecompiler, diffTestLines } from '#test/_support/mocks/analysis.js';
 import { mockLogger } from '#test/_support/mocks/logger.js';
 
 /**
- * @import { Address, Contract, Decompilation, Hex } from '#src/app/domain/types.ts'
- * @import { DiffLines, ReadStorage } from '#src/app/types/core.ts'
+ * @import { Address, Contract, Decompilation, Hex, StorageDump } from '#src/app/domain/types.ts'
+ * @import { DiffLines, DumpStorage, ReadStorage } from '#src/app/types/core.ts'
  */
 
 /** PUSH1 1, PUSH1 2, ADD */
@@ -28,10 +34,26 @@ const CODE_WITH_SELECTOR = '0x63a9059cbb14';
 const METADATA = 'a16162000004';
 
 /**
- * @param {number} value
+ * @param {number | bigint | string} value number, or hex text with the `0x` prefix
  * @returns {Hex} 32-byte word
  */
-const toWord = (value) => `0x${value.toString(16).padStart(64, '0')}`;
+const toWord = (value) => `0x${BigInt(value).toString(16).padStart(64, '0')}`;
+
+/** Slot of `mapping[key]` for a mapping at the base slot, with the hash of the tests. */
+const toMappingSlot = (/** @type {Address} */ key, /** @type {number} */ base) =>
+  hashTestCode(/** @type {Hex} */ (`${toWord(key)}${toWord(base).slice(2)}`));
+
+/**
+ * @param {[slot: Hex, value: Hex][]} slots
+ * @param {Partial<StorageDump>} [overrides]
+ * @returns {StorageDump} dump of a node that does not keep the slot numbers
+ */
+const createDump = (slots, overrides = {}) => ({
+  blockNumber: 500,
+  entries: slots.map(([slot, value]) => ({ hashedKey: hashTestCode(slot), slot: null, value })),
+  nextKey: null,
+  ...overrides,
+});
 
 /**
  * Builds an explorer on real stores in memory.
@@ -39,12 +61,14 @@ const toWord = (value) => `0x${value.toString(16).padStart(64, '0')}`;
  * @param {Record<Hex, Decompilation>} [param.decompilations] results of the decompiler by code
  * @param {DiffLines} [param.diffLines]
  * @param {ReadStorage} [param.readStorage]
+ * @param {DumpStorage} [param.dumpStorage] not set: the node has no storage dump
  * @param {number} [param.maxStorageSlots]
  */
 const createExplorer = ({
   decompilations,
   diffLines = diffTestLines,
   readStorage = async (_address, slots) => slots.map(() => toWord(0)),
+  dumpStorage = async () => null,
   maxStorageSlots = 100,
 } = {}) => {
   const db = initDB({ path: ':memory:' }, mockLogger);
@@ -58,7 +82,9 @@ const createExplorer = ({
     decompiler,
     diffLines,
     readStorage,
-    config: { maxStorageSlots, diffContext: 1 },
+    dumpStorage,
+    hash: hashTestCode,
+    config: { maxStorageSlots, storagePageSize: 50, diffContext: 1 },
   });
 
   /**
@@ -222,51 +248,30 @@ describe('ContractExplorer', () => {
       assert.equal(view?.constructorArgs, null);
     });
 
-    it('returns each slot of the creation with its current value', async () => {
-      /** @type {{address: Address, slots: Hex[]}[]} */
-      const reads = [];
+    it('returns the slots that the creation wrote and does not ask the node', async () => {
+      let nodeReads = 0;
       const { explorer, creationStore, keep } = createExplorer({
-        readStorage: async (address, slots) => {
-          reads.push({ address, slots });
-          return slots.map((slot) => (slot === toWord(1) ? toWord(11) : toWord(20)));
+        readStorage: async () => {
+          nodeReads++;
+          return null;
+        },
+        dumpStorage: async () => {
+          nodeReads++;
+          return null;
         },
       });
       keep(CONTRACT_A, CODE);
       creationStore.insert(CONTRACT_A, CODE);
-      creationStore.saveState(CONTRACT_A, {
-        txInput: null,
-        storage: [
-          { slot: toWord(1), value: toWord(10) },
-          { slot: toWord(2), value: toWord(20) },
-        ],
-      });
+      const storage = [
+        { slot: toWord(1), value: toWord(10) },
+        { slot: toWord(2), value: toWord(20) },
+      ];
+      creationStore.saveState(CONTRACT_A, { txInput: null, storage });
 
       const view = await explorer.getContractView(CONTRACT_A);
 
-      assert.deepEqual(view?.storage, {
-        slots: [
-          { slot: toWord(1), atCreation: toWord(10), current: toWord(11) },
-          { slot: toWord(2), atCreation: toWord(20), current: toWord(20) },
-        ],
-        total: 2,
-      });
-      assert.deepEqual(reads, [{ address: CONTRACT_A, slots: [toWord(1), toWord(2)] }]);
-    });
-
-    it('returns the slots without current values if the node does not answer', async () => {
-      const { explorer, creationStore, keep } = createExplorer({ readStorage: async () => null });
-      keep(CONTRACT_A, CODE);
-      creationStore.insert(CONTRACT_A, CODE);
-      creationStore.saveState(CONTRACT_A, {
-        txInput: null,
-        storage: [{ slot: toWord(1), value: toWord(10) }],
-      });
-
-      const view = await explorer.getContractView(CONTRACT_A);
-
-      assert.deepEqual(view?.storage?.slots, [
-        { slot: toWord(1), atCreation: toWord(10), current: null },
-      ]);
+      assert.deepEqual(view?.storage, { slots: storage, total: 2 });
+      assert.equal(nodeReads, 0);
     });
 
     it('returns at most the configured number of slots and the number of all of them', async () => {
@@ -304,6 +309,258 @@ describe('ContractExplorer', () => {
       const view = await explorer.getContractView(CONTRACT_A);
 
       assert.equal(view?.match, null);
+    });
+  });
+
+  describe('getStorageView', () => {
+    it('returns null for an address that is not recorded', async () => {
+      const { explorer } = createExplorer();
+
+      assert.equal(await explorer.getStorageView(CONTRACT_A, null), null);
+    });
+
+    it('asks the node for a page of the storage from the given key', async () => {
+      /** @type {unknown[][]} */
+      const calls = [];
+      const { explorer, keep } = createExplorer({
+        dumpStorage: async (...args) => {
+          calls.push(args);
+          return createDump([], { nextKey: '0xbbbb' });
+        },
+      });
+      keep(CONTRACT_A, CODE);
+
+      const view = await explorer.getStorageView(CONTRACT_A, '0xaaaa');
+
+      assert.deepEqual(calls, [[CONTRACT_A, '0xaaaa', 50]]);
+      assert.equal(view?.source, 'dump');
+      assert.equal(view?.blockNumber, 500);
+      assert.equal(view?.nextKey, '0xbbbb');
+    });
+
+    it('finds the number of a state variable slot that the node gives only as a hash', async () => {
+      const { explorer, keep } = createExplorer({
+        dumpStorage: async () => createDump([[toWord(3), toWord(1000)]]),
+      });
+      keep(CONTRACT_A, CODE);
+
+      const view = await explorer.getStorageView(CONTRACT_A, null);
+
+      assert.deepEqual(view?.rows, [
+        { label: { kind: 'variable', slot: toWord(3) }, value: toWord(1000), atCreation: null },
+      ]);
+    });
+
+    it('finds the key of a mapping entry among the parties of the creation', async () => {
+      const slot = toMappingSlot(DEPLOYER, 1);
+      const { explorer, keep } = createExplorer({
+        dumpStorage: async () => createDump([[slot, toWord(77)]]),
+      });
+      keep(CONTRACT_A, CODE, { txFrom: DEPLOYER });
+
+      const view = await explorer.getStorageView(CONTRACT_A, null);
+
+      assert.deepEqual(view?.rows[0].label, { kind: 'mapping', slot, base: 1, keys: [DEPLOYER] });
+    });
+
+    it('finds the key of a mapping entry among the addresses in the storage values', async () => {
+      const slot = toMappingSlot(FACTORY, 1);
+      const { explorer, keep } = createExplorer({
+        dumpStorage: async () =>
+          createDump([
+            [toWord(0), toWord(FACTORY)],
+            [slot, toWord(77)],
+          ]),
+      });
+      keep(CONTRACT_A, CODE, { txFrom: DEPLOYER });
+
+      const view = await explorer.getStorageView(CONTRACT_A, null);
+
+      assert.deepEqual(view?.rows[1].label, { kind: 'mapping', slot, base: 1, keys: [FACTORY] });
+    });
+
+    it('lists the state variables first and a slot with an unknown number last', async () => {
+      const { explorer, keep } = createExplorer({
+        dumpStorage: async () => ({
+          blockNumber: 500,
+          entries: [
+            { hashedKey: '0x01', slot: null, value: toWord(1) },
+            { hashedKey: hashTestCode(toMappingSlot(DEPLOYER, 1)), slot: null, value: toWord(2) },
+            { hashedKey: hashTestCode(toWord(4)), slot: null, value: toWord(3) },
+          ],
+          nextKey: null,
+        }),
+      });
+      keep(CONTRACT_A, CODE, { txFrom: DEPLOYER });
+
+      const view = await explorer.getStorageView(CONTRACT_A, null);
+
+      assert.deepEqual(
+        view?.rows.map((it) => it.label.kind),
+        ['variable', 'mapping', 'unknown'],
+      );
+    });
+
+    it('uses the slot number that the node gives with the hashed key', async () => {
+      const { explorer, keep } = createExplorer({
+        dumpStorage: async () => ({
+          blockNumber: 500,
+          entries: [{ hashedKey: '0x01', slot: toWord(9), value: toWord(1) }],
+          nextKey: null,
+        }),
+      });
+      keep(CONTRACT_A, CODE);
+
+      const view = await explorer.getStorageView(CONTRACT_A, null);
+
+      assert.deepEqual(view?.rows[0].label, { kind: 'variable', slot: toWord(9) });
+    });
+
+    it('gives each slot its value after the creation transaction', async () => {
+      // the creation record holds the number of a mapping slot whose key is not a known address
+      const entrySlot = toMappingSlot(CONTRACT_C, 1);
+      const { explorer, creationStore, keep } = createExplorer({
+        dumpStorage: async () =>
+          createDump([
+            [toWord(3), toWord(1000)],
+            [entrySlot, toWord(5)],
+            [toWord(4), toWord(18)],
+          ]),
+      });
+      keep(CONTRACT_A, CODE);
+      creationStore.insert(CONTRACT_A, CODE);
+      creationStore.saveState(CONTRACT_A, {
+        txInput: null,
+        storage: [
+          { slot: toWord(3), value: toWord(900) },
+          { slot: entrySlot, value: toWord(5) },
+        ],
+      });
+
+      const view = await explorer.getStorageView(CONTRACT_A, null);
+
+      assert.equal(view?.hasCreationStorage, true);
+      assert.deepEqual(view?.rows, [
+        {
+          label: { kind: 'variable', slot: toWord(3) },
+          value: toWord(1000),
+          atCreation: toWord(900),
+        },
+        { label: { kind: 'variable', slot: toWord(4) }, value: toWord(18), atCreation: null },
+        { label: { kind: 'variable', slot: entrySlot }, value: toWord(5), atCreation: toWord(5) },
+      ]);
+    });
+
+    it('shows a slot of the creation that the full storage does not have with the value zero', async () => {
+      const { explorer, creationStore, keep } = createExplorer({
+        dumpStorage: async () => createDump([[toWord(3), toWord(1000)]]),
+      });
+      keep(CONTRACT_A, CODE);
+      creationStore.insert(CONTRACT_A, CODE);
+      creationStore.saveState(CONTRACT_A, {
+        txInput: null,
+        storage: [{ slot: toWord(8), value: toWord(1) }],
+      });
+
+      const view = await explorer.getStorageView(CONTRACT_A, null);
+
+      assert.deepEqual(view?.rows[1], {
+        label: { kind: 'variable', slot: toWord(8) },
+        value: toWord(0),
+        atCreation: toWord(1),
+      });
+    });
+
+    it('does not add the slots of the creation to a page that is not the full storage', async () => {
+      const { explorer, creationStore, keep } = createExplorer({
+        dumpStorage: async () => createDump([[toWord(3), toWord(1000)]], { nextKey: '0xbbbb' }),
+      });
+      keep(CONTRACT_A, CODE);
+      creationStore.insert(CONTRACT_A, CODE);
+      creationStore.saveState(CONTRACT_A, {
+        txInput: null,
+        storage: [{ slot: toWord(8), value: toWord(1) }],
+      });
+
+      const firstPage = await explorer.getStorageView(CONTRACT_A, null);
+      const nextPage = await explorer.getStorageView(CONTRACT_A, '0xaaaa');
+
+      assert.equal(firstPage?.rows.length, 1);
+      assert.equal(nextPage?.rows.length, 1);
+    });
+
+    it('reads the slots of the creation one by one if the node has no storage dump', async () => {
+      /** @type {{address: Address, slots: Hex[]}[]} */
+      const reads = [];
+      const { explorer, creationStore, keep } = createExplorer({
+        readStorage: async (address, slots) => {
+          reads.push({ address, slots });
+          return slots.map(() => toWord(11));
+        },
+      });
+      keep(CONTRACT_A, CODE);
+      creationStore.insert(CONTRACT_A, CODE);
+      creationStore.saveState(CONTRACT_A, {
+        txInput: null,
+        storage: [{ slot: toWord(1), value: toWord(10) }],
+      });
+
+      const view = await explorer.getStorageView(CONTRACT_A, null);
+
+      assert.equal(view?.source, 'slots');
+      assert.equal(view?.blockNumber, null);
+      assert.deepEqual(view?.rows, [
+        { label: { kind: 'variable', slot: toWord(1) }, value: toWord(11), atCreation: toWord(10) },
+      ]);
+      assert.deepEqual(reads, [{ address: CONTRACT_A, slots: [toWord(1)] }]);
+    });
+
+    it('reads at most the configured number of slots one by one', async () => {
+      /** @type {Hex[][]} */
+      const reads = [];
+      const { explorer, creationStore, keep } = createExplorer({
+        maxStorageSlots: 2,
+        readStorage: async (_address, slots) => {
+          reads.push(slots);
+          return slots.map(() => toWord(1));
+        },
+      });
+      keep(CONTRACT_A, CODE);
+      creationStore.insert(CONTRACT_A, CODE);
+      creationStore.saveState(CONTRACT_A, {
+        txInput: null,
+        storage: [1, 2, 3].map((slot) => ({ slot: toWord(slot), value: toWord(1) })),
+      });
+
+      await explorer.getStorageView(CONTRACT_A, null);
+
+      assert.deepEqual(reads, [[toWord(1), toWord(2)]]);
+    });
+
+    it('returns no rows if the node has no storage dump and the creation was not recorded', async () => {
+      const { explorer, keep } = createExplorer();
+      keep(CONTRACT_A, CODE);
+
+      const view = await explorer.getStorageView(CONTRACT_A, null);
+
+      assert.equal(view?.source, 'none');
+      assert.deepEqual(view?.rows, []);
+      assert.equal(view?.hasCreationStorage, false);
+    });
+
+    it('returns no rows if the node does not answer at all', async () => {
+      const { explorer, creationStore, keep } = createExplorer({ readStorage: async () => null });
+      keep(CONTRACT_A, CODE);
+      creationStore.insert(CONTRACT_A, CODE);
+      creationStore.saveState(CONTRACT_A, {
+        txInput: null,
+        storage: [{ slot: toWord(1), value: toWord(10) }],
+      });
+
+      const view = await explorer.getStorageView(CONTRACT_A, null);
+
+      assert.equal(view?.source, 'none');
+      assert.deepEqual(view?.rows, []);
     });
   });
 

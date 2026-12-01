@@ -44,7 +44,7 @@ section, .panel {
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { color: var(--muted); font-weight: 500; white-space: nowrap; }
-td code { overflow-wrap: anywhere; }
+td code { font-size: 12px; white-space: nowrap; }
 tr.changed td:last-child { background: var(--chg-bg); color: var(--chg-text); }
 .reading { display: block; color: var(--muted); font-size: 13px; }
 tr.changed .reading { color: inherit; }
@@ -80,4 +80,9 @@ summary { cursor: pointer; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .pair .panel { margin: 0; }
 .pager { display: flex; gap: 16px; margin-top: 12px; }
+.button {
+  display: inline-block; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 6px;
+  color: var(--accent); font-weight: 600;
+}
+.button:hover { background: var(--accent); color: var(--panel); text-decoration: none; }
 `;

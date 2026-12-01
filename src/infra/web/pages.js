@@ -1,4 +1,5 @@
 import { splitWords } from '#src/app/domain/constructor-args.js';
+import { isVariableSlot, readWordAsAddress } from '#src/app/domain/storage-layout.js';
 import {
   escapeHtml,
   formatAge,
@@ -6,12 +7,11 @@ import {
   formatScore,
   shortenAddress,
 } from '#src/utils/format.js';
-import { toAddress } from '#src/utils/to-address.js';
 import { STYLES } from './styles.js';
 
 /**
- * @import { ContractView, DiffLine, DiffSection, DiffView, StorageSlotView } from '#src/app/contract-explorer.js'
- * @import { Address, Contract, DiffItem, Hex } from '#src/app/domain/types.ts'
+ * @import { ContractView, DiffLine, DiffSection, DiffView, StorageRow, StorageView } from '#src/app/contract-explorer.js'
+ * @import { Address, Contract, DiffItem, Hex, SlotLabel, StorageSlot } from '#src/app/domain/types.ts'
  */
 
 /**
@@ -27,10 +27,6 @@ import { STYLES } from './styles.js';
  */
 
 const WORD_HEX_LENGTH = 64;
-
-/** A value below this is read as a number: a real address has almost never 4 zero bytes first. */
-const ADDRESS_MIN = 1n << 128n;
-const ADDRESS_LIMIT = 1n << 160n;
 
 const KIND_TEXT = {
   direct: 'direct deploy',
@@ -70,10 +66,12 @@ export const describeWord = (word) => {
   if (body.length !== WORD_HEX_LENGTH) return null;
   const text = readShortString(body);
   if (text !== null) return { kind: 'string', text };
-  const value = BigInt(word);
-  if (value < ADDRESS_MIN) return { kind: 'number', text: value.toLocaleString('en-US') };
-  if (value < ADDRESS_LIMIT) return { kind: 'address', address: toAddress(`0x${body.slice(24)}`) };
-  return null;
+  const address = readWordAsAddress(word);
+  if (address) return { kind: 'address', address };
+  // a value longer than an address has no plain reading
+  return /^0{24}/.test(body)
+    ? { kind: 'number', text: BigInt(word).toLocaleString('en-US') }
+    : null;
 };
 
 /** @param {number} count */
@@ -281,29 +279,40 @@ ${parts.join('\n')}
 const shortenSlot = (slot) => `0x${slot.slice(2).replace(/^0+(?=.)/, '')}`;
 
 /**
- * @param {StorageSlotView} slotView
+ * @param {string} hex hash of 32 bytes
+ * @returns {string} `code` element with the short hash and the full one in its title
+ */
+const renderHash = (hex) =>
+  `<code title="${escapeHtml(hex)}">${escapeHtml(`${hex.slice(0, 10)}…${hex.slice(-8)}`)}</code>`;
+
+/**
+ * @param {Hex} value 32-byte word
+ * @param {PageContext} context
+ * @returns {string} the word with its reading
+ */
+const renderWord = (value, context) =>
+  `<code>${escapeHtml(value)}</code>${renderReading(value, context)}`;
+
+/**
+ * @param {StorageSlot} slot
  * @param {PageContext} context
  */
-const renderStorageRow = ({ slot, atCreation, current }, context) => {
-  const isChanged = current !== null && current !== atCreation;
-  const now =
-    current === null
-      ? '<span class="muted">not known</span>'
-      : `<code>${escapeHtml(current)}</code>${renderReading(current, context)}`;
-  return `<tr${isChanged ? ' class="changed"' : ''}>
-<td><code>${escapeHtml(shortenSlot(slot))}</code></td>
-<td><code>${escapeHtml(atCreation)}</code>${renderReading(atCreation, context)}</td>
-<td>${now}</td>
+const renderCreationSlotRow = ({ slot, value }, context) => `<tr>
+<td>${isVariableSlot(slot) ? `<code>${escapeHtml(shortenSlot(slot))}</code>` : renderHash(slot)}</td>
+<td>${renderWord(value, context)}</td>
 </tr>`;
-};
 
 /**
  * @param {ContractView} view
  * @param {PageContext} context
  */
-const renderStorageSection = ({ creation, storage }, context) => {
+const renderStorageSection = ({ contract, creation, storage }, context) => {
   /** @type {string[]} */
-  const parts = [];
+  const parts = [
+    `<p><a class="button" href="/contract/${contract.address}/storage">Load current storage</a></p>`,
+    '<p class="note">The button reads each slot of the contract from the node. Below are the ' +
+      'slots that the creation transaction wrote, as the tracker recorded them at the alert.</p>',
+  ];
   if (!creation) {
     parts.push(
       '<p class="note">The creation of this contract was not recorded. The tracker records a ' +
@@ -317,13 +326,6 @@ const renderStorageSection = ({ creation, storage }, context) => {
   } else if (storage.total === 0) {
     parts.push('<p class="note">The creation transaction wrote no storage slot.</p>');
   } else {
-    parts.push(
-      '<p class="note">The slots that the creation transaction wrote. A slot that the contract ' +
-        'wrote for the first time after its creation is not here.</p>',
-    );
-    if (storage.slots.some((it) => it.current === null)) {
-      parts.push('<p class="error">The node did not answer: the values now are not known.</p>');
-    }
     if (storage.total > storage.slots.length) {
       parts.push(
         `<p class="note">The first ${formatNumber(storage.slots.length)} of ` +
@@ -331,9 +333,9 @@ const renderStorageSection = ({ creation, storage }, context) => {
       );
     }
     parts.push(`<div class="scroll"><table>
-<thead><tr><th>Slot</th><th>Value at creation</th><th>Value now</th></tr></thead>
+<thead><tr><th>Slot</th><th>Value at creation</th></tr></thead>
 <tbody>
-${storage.slots.map((it) => renderStorageRow(it, context)).join('\n')}
+${storage.slots.map((it) => renderCreationSlotRow(it, context)).join('\n')}
 </tbody>
 </table></div>`);
   }
@@ -425,6 +427,119 @@ ${renderBytecodeSection(view)}
 ${renderStorageSection(view, context)}
 ${renderDataSection(view, context)}`,
   });
+
+/**
+ * @param {SlotLabel} label
+ * @param {PageContext} context
+ * @returns {string} what the slot is, as the content of a table cell
+ */
+const renderSlotLabel = (label, context) => {
+  const toBase = (/** @type {number} */ base) => `<code>0x${base.toString(16)}</code>`;
+  if (label.kind === 'mapping') {
+    const keys = label.keys.map((key) => `[${linkToExplorer(key, context)}]`).join('');
+    return `${toBase(label.base)}${keys}<span class="reading">mapping entry</span>`;
+  }
+  if (label.kind === 'array') {
+    return (
+      `${toBase(label.base)}[${label.index}]` +
+      '<span class="reading">data of an array or of a long string</span>'
+    );
+  }
+  if (label.kind === 'named') return escapeHtml(label.name);
+  if (label.kind === 'unknown') {
+    return (
+      `<span class="muted">slot not known</span>` +
+      `<span class="reading">hashed key ${renderHash(label.hashedKey)}</span>`
+    );
+  }
+  if (isVariableSlot(label.slot)) return `<code>${escapeHtml(shortenSlot(label.slot))}</code>`;
+  return (
+    `${renderHash(label.slot)}` +
+    '<span class="reading">entry of a mapping or of an array, key not known</span>'
+  );
+};
+
+/**
+ * @param {StorageRow} row
+ * @param {boolean} hasCreationColumn
+ * @param {PageContext} context
+ */
+const renderStorageRow = ({ label, value, atCreation }, hasCreationColumn, context) => {
+  const isChanged = atCreation !== null && atCreation !== value;
+  const before =
+    atCreation === null
+      ? '<span class="muted">not written</span>'
+      : renderWord(atCreation, context);
+  return `<tr${isChanged ? ' class="changed"' : ''}>
+<td>${renderSlotLabel(label, context)}</td>${hasCreationColumn ? `\n<td>${before}</td>` : ''}
+<td>${renderWord(value, context)}</td>
+</tr>`;
+};
+
+/**
+ * @param {StorageView} view
+ * @returns {string} what the reader must know about the source of the rows
+ */
+const renderStorageNote = ({ source, blockNumber, rows }) => {
+  if (source === 'none') {
+    return (
+      '<p class="error">The node did not give the storage. It needs the method ' +
+      '<code>debug_storageRangeAt</code> for the full storage; without it the page can show only ' +
+      'the slots that were recorded at the creation of the contract.</p>'
+    );
+  }
+  if (source === 'slots') {
+    return (
+      '<p class="note">The node has no storage dump (<code>debug_storageRangeAt</code>), so the ' +
+      'page shows only the slots that the creation transaction wrote, with their values now.</p>'
+    );
+  }
+  if (rows.length === 0) {
+    return `<p class="note">The contract has no storage at block ${formatNumber(blockNumber ?? 0)}.</p>`;
+  }
+  return (
+    `<p class="note">${pluralize(rows.length, 'slot')} at the start of block ` +
+    `${formatNumber(blockNumber ?? 0)}. The node gives a slot by the hash of its number: the key ` +
+    'of a mapping entry is found only if it is an address that the tracker knows for this ' +
+    'contract.</p>'
+  );
+};
+
+/**
+ * Renders the storage of a contract as the node has it now.
+ * @param {StorageView} view
+ * @param {PageContext} context
+ * @returns {string} HTML document
+ */
+export const renderStoragePage = (view, context) => {
+  const { contract, rows, nextKey, hasCreationStorage } = view;
+  const page = `/contract/${contract.address}`;
+  const table =
+    rows.length === 0
+      ? ''
+      : `<div class="scroll"><table>
+<thead><tr><th>Slot</th>${hasCreationStorage ? '<th>Value at creation</th>' : ''}<th>Value now</th></tr></thead>
+<tbody>
+${rows.map((row) => renderStorageRow(row, hasCreationStorage, context)).join('\n')}
+</tbody>
+</table></div>`;
+  const pager = nextKey
+    ? `<div class="pager"><a href="${page}/storage?start=${escapeHtml(nextKey)}">Next slots →</a></div>`
+    : '';
+  return renderLayout({
+    title: `Storage ${shortenAddress(contract.address)} · CA tracker`,
+    body: `<h1>Storage of ${escapeHtml(contract.address)}</h1>
+<nav class="nav">
+<a href="${page}">← Contract</a>
+<a href="${page}/storage">Read again</a>
+</nav>
+<section>
+${renderStorageNote(view)}
+${table}
+${pager}
+</section>`,
+  });
+};
 
 /**
  * @param {string} kind class of the row

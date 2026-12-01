@@ -2,8 +2,22 @@ import { CONTRACT_A, CONTRACT_B } from '#test/_support/fixtures/addresses.js';
 import { createTestContract } from './creation.js';
 
 /**
- * @import { ContractView, DiffView } from '#src/app/contract-explorer.js'
+ * @import { ContractView, DiffView, StorageView } from '#src/app/contract-explorer.js'
  */
+
+/**
+ * @param {Partial<StorageView>} [overrides]
+ * @returns {StorageView} full storage of a kept contract without rows and without a creation record
+ */
+export const createTestStorageView = (overrides = {}) => ({
+  contract: createTestContract({ reason: 'watched' }),
+  source: 'dump',
+  blockNumber: 500,
+  rows: [],
+  nextKey: null,
+  hasCreationStorage: false,
+  ...overrides,
+});
 
 /**
  * @param {Partial<ContractView>} [overrides]
