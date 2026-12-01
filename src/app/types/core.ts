@@ -2,7 +2,11 @@ import type {
   Address,
   BlockCreations,
   Contract,
+  CreationData,
+  Decompilation,
+  DiffOp,
   Hex,
+  StorageSlot,
   TrackReason,
   WatchEntry,
 } from '#src/app/domain/types.ts';
@@ -95,4 +99,52 @@ export interface ContractStore {
 export interface KeyValueStore {
   get(key: string): string | undefined;
   set(key: string, value: string): void;
+}
+
+/** What the node gives about a creation transaction; a part that it does not give is null. */
+export type CreationState = Pick<CreationData, 'txInput' | 'storage'>;
+
+/**
+ * Reads the input of a creation transaction and the storage slots that it wrote to the new
+ * contract. Does not throw if the node fails: the part that the node did not give is null.
+ */
+export interface ReadCreationState {
+  (txHash: Hex, address: Address): Promise<CreationState>;
+}
+
+/**
+ * Reads the current values of storage slots.
+ * @returns the values in the order of the slots; null if the node did not answer
+ */
+export interface ReadStorage {
+  (address: Address, slots: Hex[]): Promise<Hex[] | null>;
+}
+
+export interface CreationStore {
+  /** Saves the init code of a creation. Does not change a record that the address already has. */
+  insert(address: Address, initCode: Hex): void;
+  saveState(address: Address, state: CreationState): void;
+  get(address: Address): CreationData | undefined;
+}
+
+export interface Decompiler {
+  /** Name with the version. A cached result of another version is made again. */
+  name: string;
+  /** Does not throw for a code that the decompiler cannot read: the result holds the error. */
+  decompile(code: Hex): Promise<Decompilation>;
+}
+
+/** Cached results of the decompiler by code hash, one result per code. */
+export interface DecompilationStore {
+  /** @returns undefined if the code has no result of this decompiler */
+  get(codeHash: Hex, decompiler: string): Decompilation | undefined;
+  save(codeHash: Hex, decompiler: string, decompilation: Decompilation): void;
+}
+
+/**
+ * Compares two line lists.
+ * @returns the runs of equal, removed and added lines; null if the comparison took too long
+ */
+export interface DiffLines {
+  (a: string[], b: string[]): Promise<DiffOp[] | null>;
 }

@@ -5,6 +5,9 @@ addresses you watch, writes the contracts to SQLite and shows how much the bytec
 contract matches the earlier ones. In the mode `all` it records each creation on the chain and
 also reports a contract of an unknown deployer whose bytecode is similar to a known one.
 
+Each alert has links to the web pages of the contract on port 9999: its decompiled code, the
+diff with the contract it matched, its storage and its creation data.
+
 ## Quick start
 
 ```bash
@@ -24,8 +27,9 @@ are in it, so a restart continues from the last scanned block.
 
 ## Using the bot
 
-There is no web interface and one command only: `/catracker`. The bot reads nothing else, so
-it can share a chat with other bots.
+The bot has one command only: `/catracker`. The bot reads nothing else, so it can share a chat
+with other bots. The code of a contract is not in the chat: it is on the
+[contract pages](#contract-pages).
 
 `/catracker` opens the menu in **one message**. Each button changes that same message; the bot
 sends no new message while you work. **✅ Finish** deletes the menu, so the chat is clean again.
@@ -67,6 +71,8 @@ In a group:
 
 Alerts of new contracts are separate messages and stay in the chat. An alert of a similar
 contract has its own buttons: **Remove contract** (it is not the enemy) and **Watch deployer**.
+The last line of an alert and of a contract card has the links to the contract pages:
+**Code**, **Diff with 0x…** (if the contract has a match) and **Storage and data**.
 
 ## What is watched
 
@@ -102,6 +108,50 @@ The card also shows: identical code or the same code with other constants, the n
 function selectors in common, the size difference, the number of the contract of its sender and
 the implementation of an EIP-1167 minimal proxy.
 
+## Contract pages
+
+The tracker serves read-only web pages on port 9999. Only the contracts of the list in
+**🗂 Contracts** have pages, because the tracker stores code only for them.
+
+| Address               | What it shows                                                        |
+| --------------------- | -------------------------------------------------------------------- |
+| `/`                   | The contracts of the list, the newest first                          |
+| `/contract/0x…`       | Decompiled code, bytecode and opcodes, storage, creation data        |
+| `/diff/0x…`           | The diff of the contract with its best match at creation             |
+| `/diff/0xNEW/0xBASE`  | The diff of any two contracts of the list                            |
+
+**Decompiled code.** The [sevm](https://github.com/acuarica/evm) decompiler makes Solidity-like
+code from the bytecode. It is not the original source: the names of variables are made up, and
+the names of functions come from a signature database. The first open of a page decompiles the
+code; the result is kept in the database. If the decompiler cannot read a code, the page shows
+its opcodes.
+
+**Diff.** The page compares two contracts in two ways: the decompiled code by lines, and the
+opcodes. In the opcode diff a `~` line is the same opcode with other `PUSH` data — a constant,
+an address or a jump target — so a changed constant does not show the code around it as new.
+
+**Storage.** When a contract gives an alert, the tracker asks the node for the storage slots
+that the creation transaction wrote. The page shows each slot with its value at creation and
+its value now, and marks a value that changed. This needs the debug API of the node; without
+it, and for a contract added by hand, the page says that the storage is not known. A slot that
+the contract wrote for the first time after its creation is not on the page.
+
+**Creation data.** The input of the creation transaction, the init code and the constructor
+arguments: the bytes of the init code after the runtime code, as 32-byte words.
+
+The pages have **no login**. Set where the server listens and how the links in Telegram look:
+
+| Variable         | Default                 | Meaning                                              |
+| ---------------- | ----------------------- | ---------------------------------------------------- |
+| `WEB_PORT`       | `9999`                  | Port of the pages                                    |
+| `WEB_HOST`       | `0.0.0.0`               | Interface; `127.0.0.1` serves only the same machine  |
+| `WEB_PUBLIC_URL` | `http://127.0.0.1:9999` | Base address of the links in the Telegram messages   |
+
+With the defaults the links open only on the machine that runs the tracker. To open them from
+a phone, set `WEB_PUBLIC_URL` to the address of the server, for example
+`http://203.0.113.5:9999`, and open the port in the firewall. Anyone who knows the address can
+then read the pages.
+
 ## The node and the trace API
 
 A node reports the contracts that other contracts create only in a trace. The tracker checks on
@@ -132,6 +182,7 @@ After a stop the tracker scans the missed blocks, at most 20 000 (`follower.maxC
 
 - Node.js >= 26
 - pnpm >= 11.11
-- A BSC node; the debug API for the creations that contracts make
+- A BSC node; the debug API for the creations that contracts make and for the storage of a
+  new contract
 
 The code layout is in [docs/architecture.md](docs/architecture.md).

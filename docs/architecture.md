@@ -6,7 +6,7 @@ The structure follows fastbuy-node: three layers, a composition root and a share
 | -------------------- | ------------------------------------------- | -------------------------------------------- |
 | **domain**           | `src/app/domain/`                           | types and the bytecode fingerprint           |
 | **application**      | `src/app/` except `src/app/domain/`         | orchestration; defines the ports             |
-| **infrastructure**   | `src/infra/{blockchain,db,logger,telegram}/` | adapters of the ports                        |
+| **infrastructure**   | `src/infra/{analysis,blockchain,db,logger,telegram,web}/` | adapters of the ports           |
 | **composition root** | `src/*.js`, `src/config/`                   | builds the object graph, process lifecycle   |
 | **shared kernel**    | `src/utils/`                                | technical utilities without state            |
 
@@ -17,7 +17,8 @@ The structure follows fastbuy-node: three layers, a composition root and a share
 - **application** depends on the domain and on its own ports in `src/app/types/core.ts`. It
   does not know the infrastructure.
 - **infrastructure** implements the ports and uses the external SDKs: viem, better-sqlite3,
-  node-telegram-bot-api. The Telegram adapter is a driving adapter: it calls the application.
+  node-telegram-bot-api, sevm, diff. The Telegram adapter and the web adapter are driving
+  adapters: they call the application.
 - **composition root** (`src/main.js`) is the only place that knows all the layers.
 
 ## Flow of one block
@@ -27,7 +28,8 @@ BlockFollower ──scanBlock(n, scope)──► creation-scan (node)
       │
       └─handleBlock(creations)──► CreationTracker ──► ContractStore (SQLite)
                                         │
-                                        └─ContractDetected──► TelegramAdapter
+                                        ├─ContractDetected──► TelegramAdapter
+                                        └─ContractDetected──► CreationRecorder ──► CreationStore
 ```
 
 - `BlockFollower` reads the head, scans each block one time in the order of the numbers and
@@ -37,6 +39,24 @@ BlockFollower ──scanBlock(n, scope)──► creation-scan (node)
   synchronous. Blocks cannot interleave, and "previous" has one meaning.
 - `CreationTracker` holds the fingerprints of the kept contracts in memory and builds them
   again from the database after a contract is added or removed by hand.
+
+## Flow of one page
+
+```
+browser ──GET /contract/0x…──► WebAdapter ──► ContractExplorer ──► ContractStore, CreationStore
+                                                    │
+                                                    ├─► Decompiler, DiffLines ──► analysis worker
+                                                    └─► ReadStorage (node)
+```
+
+- `CreationRecorder` saves the init code of a detected contract at once and then asks the node
+  for the input of the transaction and for the storage slots that it wrote. The record is
+  made at the alert, not at the first open of a page: a node without an archive can trace
+  only the latest blocks.
+- `ContractExplorer` builds the data of a page from the stores. It decompiles a code on the
+  first view and caches the result by code hash, an error too.
+- `WebAdapter` routes a request to the explorer and `pages.js` renders the data as HTML. The
+  pages have no scripts.
 
 ## Decisions
 
@@ -70,7 +90,22 @@ BlockFollower ──scanBlock(n, scope)──► creation-scan (node)
 - **An alert is not a menu.** The buttons of an alert change the alert itself and belong to no
   session, so the finish button never deletes an alert.
 
+- **The decompiler and the diff run in a worker thread.** Both work on code that anyone can
+  deploy, and their time on it has no limit. `AnalysisRunner` runs one task at a time and
+  stops a task with its worker after a timeout, so a page cannot stop the block scan. A
+  failed analysis is an expected result: the page shows the opcodes or the reason.
+- **The opcode diff compares opcode names.** The PUSH data is not compared: a new jump target
+  or constant would show the lines around it as other code. A line with the same opcode and
+  other data is a `changed` line.
+- **A web page is not a reason to stop the tracker.** An error of a request handler gives the
+  answer 500 and a log record. This is the one place where an unexpected error does not stop
+  the process.
+- **The pages show only what the stores have.** A contract without a reason has no stored
+  code and no page content. The web adapter never asks the node for code.
+
 ## Tests
 
 `test/unit/` repeats the paths of `src/`. Tests use `node:test`, real SQLite in memory and
-mocks of the node and of the bot. No test calls a real node or Telegram.
+mocks of the node and of the bot. No test calls a real node or Telegram. The tests of the
+analysis runner start the real worker thread, and the tests of the web adapter start a real
+HTTP server on a free port of `127.0.0.1`.

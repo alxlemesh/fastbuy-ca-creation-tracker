@@ -27,7 +27,8 @@ import TypedEmitter from '#src/utils/typed-emitter.js';
 
 /**
  * @typedef {Object} CreationTrackerEvents
- * @property {[report: ContractReport]} ContractDetected a contract that needs an alert
+ * @property {[report: ContractReport, creation: RawCreation]} ContractDetected a contract that
+ *   needs an alert, with its creation as the scan gave it
  */
 
 /**
@@ -162,7 +163,7 @@ export class CreationTracker extends TypedEmitter {
         { address: contract.address, reason, txFrom: contract.txFrom, score: contract.matchScore },
         'Contract detected',
       );
-      this.emit('ContractDetected', report);
+      this.emit('ContractDetected', report, creation);
       detected++;
     }
 

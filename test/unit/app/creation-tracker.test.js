@@ -82,6 +82,19 @@ describe('CreationTracker', () => {
       assert.equal(store.readCode(hashTestCode(CODE)), CODE);
     });
 
+    it('gives the creation of the scan with the report', () => {
+      const { tracker, watchlist } = createTracker();
+      watchlist.add({ address: DEPLOYER });
+      const creation = createTestCreation({ code: CODE, initCode: '0x6080aabb' });
+      /** @type {unknown[]} */
+      const creations = [];
+      tracker.on('ContractDetected', (_report, detected) => creations.push(detected));
+
+      tracker.handleBlock(createTestScan([creation]));
+
+      assert.deepEqual(creations, [creation]);
+    });
+
     it('reports a creation of a watched factory', () => {
       const { tracker, watchlist, reports } = createTracker();
       watchlist.add({ address: FACTORY });

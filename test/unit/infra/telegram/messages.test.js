@@ -1,13 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  escapeHtml,
-  formatDuration,
-  formatScore,
   renderContractLine,
   renderContractReport,
   renderStatus,
-  shortenAddress,
   splitMessage,
 } from '#src/infra/telegram/messages.js';
 import { createTestContract } from '#test/_support/factories/creation.js';
@@ -31,6 +27,7 @@ const NOW = 1_700_003_600_000;
 /** @type {RenderContext} */
 const CONTEXT = {
   explorerUrl: 'https://bscscan.com',
+  webUrl: 'http://203.0.113.5:9999',
   getLabel: (address) => (address === DEPLOYER ? 'enemy <A>' : ''),
   now: NOW,
 };
@@ -65,43 +62,6 @@ const createMatch = (overrides = {}) => ({
   sharedSelectors: 9,
   totalSelectors: 11,
   ...overrides,
-});
-
-describe('formatScore', () => {
-  it('gives 100% only for the exact 1', () => {
-    assert.equal(formatScore(1), '100%');
-    assert.equal(formatScore(0.99999), '99.9%');
-  });
-
-  it('gives one decimal', () => {
-    assert.equal(formatScore(0.9734), '97.3%');
-    assert.equal(formatScore(0), '0.0%');
-  });
-});
-
-describe('formatDuration', () => {
-  it('gives the two largest units', () => {
-    assert.equal(formatDuration(5), '5s');
-    assert.equal(formatDuration(125), '2m 5s');
-    assert.equal(formatDuration(3 * 3600 + 12 * 60), '3h 12m');
-    assert.equal(formatDuration(2 * 86_400 + 5 * 3600), '2d 5h');
-  });
-
-  it('gives 0s for a negative time', () => {
-    assert.equal(formatDuration(-3), '0s');
-  });
-});
-
-describe('escapeHtml', () => {
-  it('escapes the characters that Telegram reads as HTML', () => {
-    assert.equal(escapeHtml('a<b>&c'), 'a&lt;b&gt;&amp;c');
-  });
-});
-
-describe('shortenAddress', () => {
-  it('keeps the first six and the last four characters', () => {
-    assert.equal(shortenAddress(DEPLOYER), '0x3add…907f');
-  });
 });
 
 describe('renderContractReport', () => {
@@ -240,6 +200,48 @@ describe('renderContractReport', () => {
     assert.match(text, /📄 <b>Contract<\/b>/);
     assert.match(text, /🏷 enemy v1/);
     assert.doesNotMatch(text, /👤|🔗/);
+  });
+});
+
+describe('renderContractReport web links', () => {
+  it('links a kept contract to its code and to its storage and data', () => {
+    const text = renderContractReport(createReport(), CONTEXT);
+
+    assert.match(
+      text,
+      new RegExp(`<a href="http://203.0.113.5:9999/contract/${CONTRACT_A}">Code</a>`),
+    );
+    assert.match(
+      text,
+      new RegExp(
+        `<a href="http://203.0.113.5:9999/contract/${CONTRACT_A}#storage">Storage and data</a>`,
+      ),
+    );
+  });
+
+  it('links to the diff with the best match', () => {
+    const text = renderContractReport(createReport({ matches: [createMatch()] }), CONTEXT);
+
+    assert.match(
+      text,
+      new RegExp(
+        `<a href="http://203.0.113.5:9999/diff/${CONTRACT_A}/${CONTRACT_B}">Diff with 0x0000…00b2</a>`,
+      ),
+    );
+  });
+
+  it('has no diff link for a contract without a match', () => {
+    const text = renderContractReport(createReport(), CONTEXT);
+
+    assert.doesNotMatch(text, /\/diff\//);
+  });
+
+  it('has no web links for a contract that is not kept: it has no page', () => {
+    const report = createReport({ contract: createTestContract(), watch: null });
+
+    const text = renderContractReport(report, CONTEXT);
+
+    assert.doesNotMatch(text, /203\.0\.113\.5/);
   });
 });
 

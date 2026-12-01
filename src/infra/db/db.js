@@ -11,6 +11,10 @@ import Database from 'better-sqlite3';
  * contracts  – one row per recorded contract creation. A row with a reason stays forever and
  *              new code is compared with it; ContractStore.prune deletes the other rows by age
  * bytecodes  – code of the kept contracts, one row per code hash
+ * creation_data  – init code, transaction input and constructor storage of a contract that gave
+ *                  an alert; ContractStore deletes the row with its contract
+ * decompilations – cached result of the decompiler, one row per code hash; ContractStore
+ *                  deletes the row with the last contract that has the code
  * settings   – string values by key: the tracker settings and the block cursor
  *
  * @param {Object} options
@@ -72,6 +76,27 @@ export const initDB = ({ path }, logger) => {
     CREATE TABLE IF NOT EXISTS bytecodes (
       code_hash TEXT PRIMARY KEY,
       code      BLOB NOT NULL
+    )
+  `);
+
+  // tx_input is NULL if the node did not give the transaction; storage is a JSON list of
+  // [slot, value] pairs, NULL if the node could not trace the transaction
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS creation_data (
+      address   TEXT PRIMARY KEY,
+      init_code BLOB NOT NULL,
+      tx_input  BLOB,
+      storage   TEXT
+    )
+  `);
+
+  // exactly one of source and error is set
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS decompilations (
+      code_hash  TEXT PRIMARY KEY,
+      decompiler TEXT NOT NULL,
+      source     TEXT,
+      error      TEXT
     )
   `);
 

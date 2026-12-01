@@ -1,3 +1,12 @@
+import {
+  escapeHtml,
+  formatAge,
+  formatDuration,
+  formatNumber,
+  formatScore,
+  shortenAddress,
+} from '#src/utils/format.js';
+
 /**
  * @import { BlockFollowerStatus } from '#src/app/block-follower.js'
  * @import { ContractReport } from '#src/app/creation-tracker.js'
@@ -10,6 +19,7 @@
  * What the renderers need to know outside of their data.
  * @typedef {Object} RenderContext
  * @property {string} explorerUrl                       block explorer base URL without the last slash
+ * @property {string} webUrl                            base URL of the contract pages without the last slash
  * @property {(address: string) => string} getLabel     operator label of an address, '' if none
  * @property {number} now                               current time, ms
  */
@@ -23,50 +33,6 @@ const KIND_TEXT = {
   create2: 'CREATE2',
   manual: 'added by hand',
 };
-
-/**
- * Escapes a text for a Telegram message in the HTML parse mode.
- * @param {string} text
- */
-export const escapeHtml = (text) =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-
-/** @param {string} address */
-export const shortenAddress = (address) => `${address.slice(0, 6)}…${address.slice(-4)}`;
-
-/** @param {number} value */
-export const formatNumber = (value) => value.toLocaleString('en-US');
-
-/**
- * @param {number} score 0..1
- * @returns {string} percent with one decimal; 100% only for the exact 1
- */
-export const formatScore = (score) => {
-  if (score >= 1) return '100%';
-  return `${Math.min(score * 100, 99.9).toFixed(1)}%`;
-};
-
-/**
- * @param {number} seconds
- * @returns {string} the two largest units, for example `3h 12m`
- */
-export const formatDuration = (seconds) => {
-  const total = Math.max(0, Math.floor(seconds));
-  const days = Math.floor(total / 86_400);
-  const hours = Math.floor((total % 86_400) / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  if (minutes > 0) return `${minutes}m ${total % 60}s`;
-  return `${total}s`;
-};
-
-/**
- * @param {number} blockTime unix time, seconds; 0 if unknown
- * @param {number} now ms
- */
-export const formatAge = (blockTime, now) =>
-  blockTime > 0 ? `${formatDuration(now / 1000 - blockTime)} ago` : 'age unknown';
 
 /**
  * Renders an address as a link to the explorer with the label of the address, if it has one.
@@ -122,6 +88,27 @@ const renderMatch = (match, contract, context) => {
 const renderMatches = ({ contract, matches }, context) => {
   if (matches.length === 0) return ['<b>Match to previous:</b> none, the code is new'];
   return ['<b>Match to previous</b>', ...matches.map((it) => renderMatch(it, contract, context))];
+};
+
+/**
+ * Renders the links to the web pages of a kept contract. Only a kept contract has pages: the
+ * tracker stores the code of the kept contracts only.
+ * @param {ContractReport} report
+ * @param {RenderContext} context
+ * @returns {string[]} no lines for a contract that is not kept
+ */
+const renderWebLinks = ({ contract, matches }, { webUrl }) => {
+  if (!contract.reason) return [];
+  const page = `${webUrl}/contract/${contract.address}`;
+  const links = [`<a href="${page}">Code</a>`];
+  if (matches[0]) {
+    const base = matches[0].contract.address;
+    links.push(
+      `<a href="${webUrl}/diff/${contract.address}/${base}">Diff with ${shortenAddress(base)}</a>`,
+    );
+  }
+  links.push(`<a href="${page}#storage">Storage and data</a>`);
+  return [`🔬 ${links.join(' · ')}`];
 };
 
 /**
@@ -191,6 +178,7 @@ export const renderContractReport = (report, context) => {
   if (cloneCount > 0) {
     lines.push(`♻️ Same opcodes as ${formatNumber(cloneCount)} other recorded contracts`);
   }
+  lines.push(...renderWebLinks(report, context));
   return lines.join('\n');
 };
 

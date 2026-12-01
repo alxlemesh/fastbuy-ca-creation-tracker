@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { createContractStore } from '#src/infra/db/contract-store.js';
+import { createCreationStore } from '#src/infra/db/creation-store.js';
 import { initDB } from '#src/infra/db/db.js';
+import { createDecompilationStore } from '#src/infra/db/decompilation-store.js';
 import { WatchlistStore } from '#src/infra/db/watchlist-store.js';
 import { createTestCode, hashTestCode } from '#test/_support/factories/bytecode.js';
 import { createTestContract } from '#test/_support/factories/creation.js';
@@ -15,7 +17,7 @@ import {
 import { mockLogger } from '#test/_support/mocks/logger.js';
 
 /**
- * @import { ContractStore } from '#src/app/types/core.ts'
+ * @import { ContractStore, CreationStore, DecompilationStore } from '#src/app/types/core.ts'
  */
 
 const CODE = createTestCode();
@@ -25,10 +27,16 @@ describe('createContractStore', () => {
   let store;
   /** @type {WatchlistStore} */
   let watchlist;
+  /** @type {CreationStore} */
+  let creationStore;
+  /** @type {DecompilationStore} */
+  let decompilationStore;
 
   beforeEach(() => {
     const db = initDB({ path: ':memory:' }, mockLogger);
     store = createContractStore(db);
+    creationStore = createCreationStore(db);
+    decompilationStore = createDecompilationStore(db);
     watchlist = new WatchlistStore(db);
   });
 
@@ -250,6 +258,31 @@ describe('createContractStore', () => {
       store.delete(CONTRACT_A);
 
       assert.equal(store.readCode(contract.codeHash), CODE);
+    });
+
+    it('deletes the creation data and the decompilation of the deleted contract', () => {
+      const contract = createTestContract({ reason: 'watched' });
+      store.insert(contract, CODE);
+      creationStore.insert(CONTRACT_A, '0x6080');
+      decompilationStore.save(contract.codeHash, 'sevm@1', { source: 'code', error: null });
+
+      store.delete(CONTRACT_A);
+
+      assert.equal(creationStore.get(CONTRACT_A), undefined);
+      assert.equal(decompilationStore.get(contract.codeHash, 'sevm@1'), undefined);
+    });
+
+    it('keeps the creation data and the decompilation of the other contracts', () => {
+      const contract = createTestContract({ reason: 'watched' });
+      store.insert(contract, CODE);
+      store.insert(createTestContract({ address: CONTRACT_B, reason: 'watched' }), CODE);
+      creationStore.insert(CONTRACT_B, '0x6080');
+      decompilationStore.save(contract.codeHash, 'sevm@1', { source: 'code', error: null });
+
+      store.delete(CONTRACT_A);
+
+      assert.equal(creationStore.get(CONTRACT_B)?.initCode, '0x6080');
+      assert.equal(decompilationStore.get(contract.codeHash, 'sevm@1')?.source, 'code');
     });
 
     it('returns false for a contract that is not recorded', () => {

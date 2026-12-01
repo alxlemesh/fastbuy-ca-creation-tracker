@@ -168,6 +168,7 @@ const startAdapter = async ({ mode = 'watchlist', traceEnabled = true, chainCode
       token: 'test',
       chatIds: [CHAT_ID, PRIVATE_CHAT_ID],
       explorerUrl: 'https://bscscan.com',
+      webUrl: 'http://203.0.113.5:9999',
       maxRescanBlocks: 50_000,
       questionTtlMs: QUESTION_TTL_MS,
     },
@@ -355,6 +356,15 @@ describe('TelegramAdapter', () => {
       await drain();
       return context;
     };
+
+    it('links the alert of a similar contract to its web pages and to the diff with its match', async () => {
+      const { bot } = await startWithSimilarAlert();
+
+      const [{ text }] = sentMessages(bot);
+
+      assert.ok(text.includes(`href="http://203.0.113.5:9999/contract/${CONTRACT_B}"`));
+      assert.ok(text.includes(`href="http://203.0.113.5:9999/diff/${CONTRACT_B}/${CONTRACT_A}"`));
+    });
 
     it('sends the card of a contract of a watched deployer to each chat without buttons', async () => {
       const { bot, tracker, watchlist } = await startAdapter();

@@ -1,8 +1,9 @@
 /* eslint-disable camelcase */
 import { setImmediate } from 'node:timers/promises';
 import TelegramBot from 'node-telegram-bot-api';
+import { escapeHtml, formatNumber } from '#src/utils/format.js';
 import { ADDRESS_RE, toAddress } from '#src/utils/to-address.js';
-import { escapeHtml, formatNumber, splitMessage } from './messages.js';
+import { splitMessage } from './messages.js';
 import {
   Action,
   buildContractListScreen,
@@ -39,6 +40,7 @@ import { SendQueue } from './send-queue.js';
  * @property {string} token
  * @property {readonly number[]} chatIds chats that get the alerts and can use the bot
  * @property {string} explorerUrl
+ * @property {string} webUrl          base URL of the contract pages, for the links of a card
  * @property {number} maxRescanBlocks largest range of one rescan, for the rescan screen
  * @property {number} questionTtlMs   time after which the bot does not wait for an answer
  */
@@ -520,6 +522,7 @@ export class TelegramAdapter {
   #createContext() {
     return {
       explorerUrl: this.#config.explorerUrl,
+      webUrl: this.#config.webUrl,
       getLabel: (address) =>
         this.#watchlist.get(address)?.label ||
         this.#contractStore.get(toAddress(address))?.label ||

@@ -1,7 +1,15 @@
 import { BlockFollower } from './app/block-follower.js';
+import { ContractExplorer } from './app/contract-explorer.js';
+import { CreationRecorder } from './app/creation-recorder.js';
 import { CreationTracker } from './app/creation-tracker.js';
 import { TrackerSettings } from './app/tracker-settings.js';
 import { config } from './config/config.ts';
+import {
+  AnalysisRunner,
+  createDecompiler,
+  makeDiffLines,
+} from './infra/analysis/analysis-runner.js';
+import { makeReadCreationState, makeReadStorage } from './infra/blockchain/contract-state.js';
 import { detectTraceSupport, makeScanBlock } from './infra/blockchain/creation-scan/scan-block.js';
 import {
   createPublicClient,
@@ -10,11 +18,14 @@ import {
   makeReadCode,
 } from './infra/blockchain/public-client.js';
 import { createContractStore } from './infra/db/contract-store.js';
+import { createCreationStore } from './infra/db/creation-store.js';
 import { initDB } from './infra/db/db.js';
+import { createDecompilationStore } from './infra/db/decompilation-store.js';
 import { createKeyValueStore } from './infra/db/key-value-store.js';
 import { WatchlistStore } from './infra/db/watchlist-store.js';
 import { createLogger } from './infra/logger/pino-logger.js';
 import { TelegramAdapter } from './infra/telegram/telegram-adapter.js';
+import { WebAdapter } from './infra/web/web-adapter.js';
 import { Lifecycle } from './lifecycle.js';
 import { attachProcessShutdown, makeShutdown } from './process-shutdown.js';
 /**
@@ -30,6 +41,7 @@ const shutdown = makeShutdown({ logger, lifecycle });
 const db = initDB(config.db, logger);
 const keyValueStore = createKeyValueStore(db);
 const contractStore = createContractStore(db);
+const creationStore = createCreationStore(db);
 const watchlist = new WatchlistStore(db);
 const settings = new TrackerSettings({ store: keyValueStore, defaults: config.settingsDefaults });
 
@@ -82,6 +94,24 @@ const blockFollower = new BlockFollower({
   logger,
 });
 
+const creationRecorder = new CreationRecorder({
+  tracker,
+  store: creationStore,
+  readCreationState: makeReadCreationState({ client: publicClient, trace: trace.enabled, logger }),
+});
+
+const analysisRunner = new AnalysisRunner({ timeoutMs: config.analysis.timeoutMs, logger });
+
+const contractExplorer = new ContractExplorer({
+  store: contractStore,
+  creationStore,
+  decompilationStore: createDecompilationStore(db),
+  decompiler: createDecompiler(analysisRunner),
+  diffLines: makeDiffLines(analysisRunner),
+  readStorage: makeReadStorage({ client: publicClient, logger }),
+  config: config.explorer,
+});
+
 const pruneContracts = () => {
   const cutoff = Math.floor(Date.now() / 1000) - config.db.retentionDays * 86_400;
   const deleted = contractStore.prune(cutoff);
@@ -103,22 +133,35 @@ const telegramAdapter = new TelegramAdapter({
   trace,
 });
 
+// ── Web ──
+
+const webAdapter = new WebAdapter({ config: config.web, logger, explorer: contractExplorer });
+
 // ── Lifecycle ──
 
+lifecycle.register({ name: 'web', stop: () => webAdapter.stop() });
 lifecycle.register({ name: 'blockFollower', stop: () => blockFollower.stop() });
 lifecycle.register({ name: 'tracker', stop: () => tracker.stop() });
+lifecycle.register({ name: 'creationRecorder', stop: () => creationRecorder.stop() });
 lifecycle.register({ name: 'pruneTimer', stop: () => clearInterval(pruneTimer) });
+lifecycle.register({ name: 'analysis', stop: () => analysisRunner.stop() });
 lifecycle.register({ name: 'telegram', stop: () => telegramAdapter.stop() });
 lifecycle.register({ name: 'db', stop: () => db.close() });
 attachProcessShutdown({ logger, shutdown, telegramAdapter });
 
 // ── Start ──
 
+// a port that is not free stops the start before the bot reads its first update
+await webAdapter.start();
 await telegramAdapter.connect();
 pruneContracts();
 tracker.start();
+creationRecorder.start();
 telegramAdapter.start();
 // the promise rejects on an unexpected error: the process must stop then
 blockFollower.start();
 
-logger.info({ settings: settings.values, watchlist: watchlist.size }, 'App started successfully');
+logger.info(
+  { settings: settings.values, watchlist: watchlist.size, web: config.telegram.webUrl },
+  'App started successfully',
+);

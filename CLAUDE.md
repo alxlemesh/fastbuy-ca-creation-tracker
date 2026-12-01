@@ -4,7 +4,8 @@
 
 Telegram bot that tracks contract creations on BSC: the creations of watched addresses or all
 creations. It writes the contracts to SQLite and reports how much the bytecode of a new contract
-matches the earlier ones. The structure follows `../fastbuy-node`.
+matches the earlier ones. It serves web pages with the decompiled code, the diff, the storage
+and the creation data of the kept contracts. The structure follows `../fastbuy-node`.
 
 ## Commands
 
@@ -22,6 +23,8 @@ pnpm scan 50     # Print the creations of the latest 50 blocks
 - **Blockchain:** viem (BSC); the scan uses raw JSON-RPC with `debug_trace*` if the node has it
 - **DB:** better-sqlite3 (local file `data/tracker.db`)
 - **Telegram:** node-telegram-bot-api, long polling
+- **Web:** `node:http`, HTML rendered on the server, no scripts on the pages (port 9999)
+- **Decompiler and diff:** sevm and diff, in a worker thread (`src/infra/analysis/`)
 - **Types:** TypeScript only for the check (`tsc --noEmit`, `checkJs: true`); the code is JS with
   JSDoc, `.ts` files hold types and the config
 - **Tests:** Node.js test runner (`node:test` + `node:assert/strict`)

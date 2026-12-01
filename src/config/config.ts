@@ -1,7 +1,9 @@
 import type { BlockFollowerConfig } from '#src/app/block-follower.js';
 import type { CreationTrackerConfig } from '#src/app/creation-tracker.js';
+import type { ContractExplorerConfig } from '#src/app/contract-explorer.js';
 import type { TrackerSettingsValues } from '#src/app/tracker-settings.js';
 import type { TelegramConfig } from '#src/infra/telegram/telegram-adapter.js';
+import type { WebConfig } from '#src/infra/web/web-adapter.js';
 import readEnvOrThrow, { readEnv } from '#src/utils/env.js';
 
 const isProduction = readEnv('NODE_ENV', 'development') === 'production';
@@ -32,6 +34,23 @@ const readTraceMode = (): 'auto' | 'on' | 'off' => {
   return value;
 };
 
+/**
+ * Reads the port of the contract pages from `WEB_PORT`.
+ * @throws if the value is not a port number
+ */
+const readWebPort = (): number => {
+  const value = readEnv('WEB_PORT', '9999');
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error(`WEB_PORT must be a port number, not: ${value}`);
+  }
+  return port;
+};
+
+const webPort = readWebPort();
+/** Base address of the page links in the Telegram messages. */
+const webUrl = readEnv('WEB_PUBLIC_URL', `http://127.0.0.1:${webPort}`).replace(/\/+$/, '');
+
 export const config = {
   logger: {
     level: readEnv('LOG_LEVEL', 'info'),
@@ -54,9 +73,29 @@ export const config = {
     token: readEnvOrThrow('TG_BOT_TOKEN'),
     chatIds: readChatIds(),
     explorerUrl,
+    webUrl,
     maxRescanBlocks,
     questionTtlMs: 10 * 60 * 1000,
   } satisfies TelegramConfig,
+
+  // the contract pages are read-only and have no login
+  web: {
+    host: readEnv('WEB_HOST', '0.0.0.0'),
+    port: webPort,
+    explorerUrl,
+    pageSize: 50,
+  } satisfies WebConfig,
+
+  analysis: {
+    // longest time of one decompilation or of one line comparison
+    timeoutMs: 20_000,
+  },
+
+  explorer: {
+    // each slot of a contract page is one request to the node
+    maxStorageSlots: 256,
+    diffContext: 3,
+  } satisfies ContractExplorerConfig,
 
   // values of the first start; after it the database holds what the operator set in Telegram
   settingsDefaults: {

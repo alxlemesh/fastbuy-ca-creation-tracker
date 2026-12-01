@@ -26,7 +26,12 @@ import { CONTRACT_A, DEPLOYER, FACTORY } from '#test/_support/fixtures/addresses
 const NOW = 1_700_003_600_000;
 
 /** @type {RenderContext} */
-const CONTEXT = { explorerUrl: 'https://bscscan.com', getLabel: () => '', now: NOW };
+const CONTEXT = {
+  explorerUrl: 'https://bscscan.com',
+  webUrl: 'http://127.0.0.1:9999',
+  getLabel: () => '',
+  now: NOW,
+};
 
 /** @type {WatchEntry} */
 const ENTRY = { address: DEPLOYER, label: 'enemy <A>', addedBy: 'tg:7', addedAt: 1_700_000_000 };

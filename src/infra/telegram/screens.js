@@ -1,13 +1,6 @@
 /* eslint-disable camelcase */
-import {
-  escapeHtml,
-  formatAge,
-  formatNumber,
-  renderContractLine,
-  renderContractReport,
-  renderStatus,
-  shortenAddress,
-} from './messages.js';
+import { escapeHtml, formatAge, formatNumber, shortenAddress } from '#src/utils/format.js';
+import { renderContractLine, renderContractReport, renderStatus } from './messages.js';
 
 /**
  * @import { InlineKeyboardButton, InlineKeyboardMarkup } from 'node-telegram-bot-api'

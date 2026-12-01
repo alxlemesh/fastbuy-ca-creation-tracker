@@ -129,9 +129,13 @@ export const createContractStore = (db) => {
   const stmtPrune = db.prepare(
     `DELETE FROM contracts AS c WHERE c.block_time < ? AND NOT ${IS_KEPT}`,
   );
-  const stmtPruneCodes = db.prepare(
+  // what belongs to a contract or to its code goes with the last contract that has it
+  const stmtsPruneOrphans = [
     'DELETE FROM bytecodes WHERE code_hash NOT IN (SELECT code_hash FROM contracts)',
-  );
+    'DELETE FROM decompilations WHERE code_hash NOT IN (SELECT code_hash FROM contracts)',
+    'DELETE FROM creation_data WHERE address NOT IN (SELECT address FROM contracts)',
+  ].map((sql) => db.prepare(sql));
+  const pruneOrphans = () => stmtsPruneOrphans.forEach((statement) => statement.run());
 
   const insertWithCode = db.transaction(
     /**
@@ -165,19 +169,20 @@ export const createContractStore = (db) => {
 
   const pruneWithCodes = db.transaction((/** @type {number} */ beforeBlockTime) => {
     const { changes } = stmtPrune.run(beforeBlockTime);
-    if (changes > 0) stmtPruneCodes.run();
+    if (changes > 0) pruneOrphans();
     return changes;
   });
 
   /**
-   * Runs a delete statement and deletes the code that no contract has after it.
+   * Runs a delete statement and deletes what no contract has after it: code, decompilations
+   * and creation data.
    * @param {import('better-sqlite3').Statement} statement
    * @param {unknown} parameter
    * @returns {number} number of the deleted contracts
    */
   const deleteWithCodes = db.transaction((statement, parameter) => {
     const { changes } = statement.run(parameter);
-    if (changes > 0) stmtPruneCodes.run();
+    if (changes > 0) pruneOrphans();
     return changes;
   });
 

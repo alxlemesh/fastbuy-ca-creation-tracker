@@ -113,3 +113,66 @@ export interface Match extends Similarity {
   /** Number of reference contracts that have this code. */
   copies: number;
 }
+
+/** One opcode of a code with its place. */
+export interface Instruction {
+  /** Offset of the opcode in the code, bytes. */
+  pc: number;
+  /** Mnemonic, for example `PUSH1`. */
+  name: string;
+  /** Data of a PUSH with the `0x` prefix, empty string for the other opcodes. */
+  data: string;
+}
+
+export interface Disassembly {
+  instructions: Instruction[];
+  /** Compiler metadata at the end of the code, null if the code has none. */
+  metadata: Hex | null;
+}
+
+/** A run of lines of a comparison of two line lists. */
+export interface DiffOp {
+  kind: 'same' | 'removed' | 'added';
+  /** Number of lines in the run. */
+  count: number;
+}
+
+/**
+ * One line of a diff. `changed` is a line that the comparison took as equal, but whose texts
+ * differ: the same opcode with other PUSH data.
+ */
+export interface DiffRow {
+  kind: 'same' | 'changed' | 'removed' | 'added';
+  /** Index of the line in the first list, null for an added line. */
+  a: number | null;
+  /** Index of the line in the second list, null for a removed line. */
+  b: number | null;
+}
+
+/** A diff row, or a run of equal rows that the diff does not show. */
+export type DiffItem = DiffRow | { kind: 'skip'; count: number };
+
+export interface DiffStats {
+  same: number;
+  changed: number;
+  removed: number;
+  added: number;
+}
+
+/** One storage slot with its value, both as 32-byte hex. */
+export interface StorageSlot {
+  slot: Hex;
+  value: Hex;
+}
+
+/** What the tracker reads about a creation when the contract gives an alert. */
+export interface CreationData {
+  initCode: Hex;
+  /** Input of the creation transaction, null if the node did not give it. */
+  txInput: Hex | null;
+  /** Slots that the creation transaction wrote, null if the node could not trace it. */
+  storage: StorageSlot[] | null;
+}
+
+/** Result of a decompiler: the source, or the reason why there is none. */
+export type Decompilation = { source: string; error: null } | { source: null; error: string };
